@@ -42,8 +42,10 @@ import {
   ThemeModal,
 } from './components/Modals';
 import { MoviesView } from './components/MoviesView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OfflineView } from './components/OfflineView';
 import { PlaylistsView } from './components/PlaylistsView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { QueueLyricsDrawer } from './components/QueueLyricsDrawer';
 import { VideosView } from './components/VideosView';
 import {
@@ -783,6 +785,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col md:flex-row relative">
       {/* Ambient Theme Backdrop */}
       <div className="vs-ambient-canvas" aria-hidden="true" />
+      <OfflineIndicator />
 
       {/* Hidden Master Audio Element */}
       <audio ref={audioRef} preload="metadata" playsInline className="hidden" />
@@ -928,13 +931,13 @@ export default function App() {
       >
         {/* Top Admin Header Strip */}
         <div
-          className="px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3 vs-chrome"
+          className="px-3.5 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-2.5 vs-chrome"
           style={{ borderBottom: '1px solid var(--vs-border)' }}
         >
           <button
             type="button"
             onClick={() => setCreatorModalOpen(true)}
-            className="flex items-center gap-3 text-left focus:outline-none group min-w-0"
+            className="flex items-center gap-2.5 text-left focus:outline-none group min-w-0"
           >
             <img
               src={ASSETS.creatorAvatar}
@@ -947,7 +950,7 @@ export default function App() {
                 Admin
               </div>
               <div
-                className="text-sm sm:text-base font-bold tracking-tight truncate group-hover:underline"
+                className="text-[14px] sm:text-base font-bold tracking-tight whitespace-nowrap group-hover:underline"
                 style={{ color: 'var(--vs-text)' }}
               >
                 {CREATOR_INFO.name}
@@ -955,24 +958,26 @@ export default function App() {
             </div>
           </button>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <a
               href={CREATOR_INFO.whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{ backgroundColor: '#25D366', color: '#04190c' }}
             >
-              WhatsApp
+              <span className="sm:hidden">WA</span>
+              <span className="hidden sm:inline">WhatsApp</span>
             </a>
             <a
               href={CREATOR_INFO.instagramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap vs-surface vs-surface-hover"
+              className="px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap vs-surface vs-surface-hover"
               style={{ color: 'var(--vs-text)' }}
             >
-              Instagram
+              <span className="sm:hidden">Insta</span>
+              <span className="hidden sm:inline">Instagram</span>
             </a>
           </div>
         </div>
@@ -1299,6 +1304,7 @@ export default function App() {
 
               {/* Glass Quick Action & Utility Row */}
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                <PWAInstallButton compact onNotify={notify} />
                 <button
                   type="button"
                   onClick={() => {
@@ -1709,7 +1715,7 @@ export default function App() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] grid grid-cols-4 items-center vs-chrome px-2"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] grid grid-cols-4 items-center vs-bottom-nav px-2"
         style={{ borderTop: '1px solid var(--vs-border)' }}
         aria-label="Mobile navigation"
       >

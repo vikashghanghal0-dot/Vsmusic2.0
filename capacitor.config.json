@@ -1,0 +1,14 @@
+{
+  "appId": "com.vikash.vsmusic",
+  "appName": "Vs Music",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#0f070c"
+  }
+}
