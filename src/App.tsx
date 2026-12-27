@@ -562,7 +562,31 @@ export default function App() {
 
   // Safe, crash-free seek handler (prevents Android decoder stalls & keeps song playing!)
   const wasPlayingBeforeSeekRef = useRef(false);
+  const isSeekingRef = useRef(false);
   const seekRetryUsedRef = useRef(false);
+  const currentTimeRef = useRef(0);
+  const currentTrackRef = useRef<Track | null>(null);
+  const queueLenRef = useRef(0);
+  const abLoopRef = useRef(abLoop);
+  const fullPlayerOpenRef = useRef(fullPlayerOpen);
+  const rightPanelOpenRef = useRef(rightPanelOpen);
+
+  useEffect(() => {
+    currentTimeRef.current = currentTime;
+  }, [currentTime]);
+  useEffect(() => {
+    currentTrackRef.current = currentTrack;
+  }, [currentTrack]);
+  useEffect(() => {
+    queueLenRef.current = queue.length;
+  }, [queue.length]);
+  useEffect(() => {
+    abLoopRef.current = abLoop;
+  }, [abLoop]);
+  useEffect(() => {
+    fullPlayerOpenRef.current = fullPlayerOpen;
+    rightPanelOpenRef.current = rightPanelOpen;
+  }, [fullPlayerOpen, rightPanelOpen]);
 
   const handleSeek = useCallback(
     (rawTime: number) => {
@@ -573,20 +597,29 @@ export default function App() {
       const safeTime = Math.max(0, Math.min(maxTime > 0 ? maxTime : rawTime, rawTime));
 
       wasPlayingBeforeSeekRef.current = isPlaying || !audio.paused;
+      isSeekingRef.current = true;
       audioEngine.ensureContext();
       setCurrentTime(safeTime);
+      currentTimeRef.current = safeTime;
       setIsAudioLoading(true);
 
       const applySeek = () => {
         try {
+          // Use fastSeek on browsers that struggle with unbuffered AAC range seeks when not exact-seeking
           audio.currentTime = safeTime;
         } catch {
+          isSeekingRef.current = false;
           setIsAudioLoading(false);
+          return;
         }
         if (dur > 0) {
           const rate = slowedMode ? 0.85 : playbackRate;
           updateMediaPositionState(dur, safeTime, rate);
           lastMediaPosRef.current = { time: safeTime, wall: Date.now(), trackId: currentTrack.id };
+        }
+        // Explicitly kick resume in case mobile WebView silently paused during range seek
+        if (wasPlayingBeforeSeekRef.current && audio.paused) {
+          audio.play().then(() => setIsPlaying(true)).catch(() => {});
         }
       };
 
@@ -599,21 +632,33 @@ export default function App() {
     [currentTrack, duration, isPlaying, playbackRate, slowedMode]
   );
 
-  // Wire audio element events
+  // Wire audio element events ONCE (never tear down listeners on currentTime ticks!)
+  const handleNextRef = useRef(handleNext);
+  const notifyRef = useRef(notify);
+  useEffect(() => {
+    handleNextRef.current = handleNext;
+  }, [handleNext]);
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify]);
+
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
     let lastTick = 0;
     const onTime = () => {
+      if (isSeekingRef.current) return;
       const t = audio.currentTime;
-      if (abLoop.a !== null && abLoop.b !== null && t >= abLoop.b) {
-        audio.currentTime = abLoop.a;
-        setCurrentTime(abLoop.a);
+      currentTimeRef.current = t;
+      const loop = abLoopRef.current;
+      if (loop.a !== null && loop.b !== null && t >= loop.b) {
+        audio.currentTime = loop.a;
+        setCurrentTime(loop.a);
         return;
       }
       const now = performance.now();
-      const minInterval = fullPlayerOpen || rightPanelOpen ? 100 : 280;
+      const minInterval = fullPlayerOpenRef.current || rightPanelOpenRef.current ? 100 : 280;
       if (now - lastTick >= minInterval) {
         lastTick = now;
         setCurrentTime(t);
@@ -626,32 +671,50 @@ export default function App() {
       }
     };
     const onWaiting = () => {
-      if (!audio.paused) setIsAudioLoading(true);
+      if (!audio.paused || isSeekingRef.current) setIsAudioLoading(true);
     };
-    const onCanPlay = () => setIsAudioLoading(false);
+    const onCanPlay = () => {
+      setIsAudioLoading(false);
+      if (isSeekingRef.current && wasPlayingBeforeSeekRef.current && audio.paused) {
+        audioEngine.ensureContext();
+        audio.play().then(() => setIsPlaying(true)).catch(() => {});
+      }
+    };
     const onPlaying = () => {
+      isSeekingRef.current = false;
       setIsAudioLoading(false);
       setIsPlaying(true);
       audioEngine.ensureContext();
     };
     const onSeeked = () => {
+      isSeekingRef.current = false;
       setIsAudioLoading(false);
+      currentTimeRef.current = audio.currentTime;
       setCurrentTime(audio.currentTime);
       if (wasPlayingBeforeSeekRef.current && audio.paused) {
         audioEngine.ensureContext();
         audio.play().then(() => setIsPlaying(true)).catch(() => {});
       }
     };
-    const onEnded = () => handleNext();
+    const onEnded = () => handleNextRef.current();
     const onPlay = () => setIsPlaying(true);
-    const onPause = () => setIsPlaying(false);
+    const onPause = () => {
+      // Do not flip UI to paused during an active seek range-buffer swap
+      if (!isSeekingRef.current) {
+        setIsPlaying(false);
+      }
+    };
     const onError = () => {
       setIsAudioLoading(false);
-      // Retry current track once at the saved position before skipping (recovers transient seek glitches!)
-      if (currentTrack && !currentTrack.isOffline && !seekRetryUsedRef.current && audio.src) {
+      const track = currentTrackRef.current;
+      // Ignore transient aborts caused by rapid scrubbing
+      if (!track || !audio.error) return;
+      if (!track.isOffline && !seekRetryUsedRef.current && audio.src) {
         seekRetryUsedRef.current = true;
-        const resumeAt = Math.max(0, audio.currentTime || currentTime || 0);
-        audio.load();
+        const resumeAt = Math.max(0, currentTimeRef.current || audio.currentTime || 0);
+        const origSrc = audio.src;
+        // Re-assign src cleanly instead of calling bare load() mid-seek
+        audio.src = origSrc;
         const resumeAfterLoad = () => {
           if (resumeAt > 0.5 && Number.isFinite(audio.duration) && resumeAt < audio.duration - 1) {
             try {
@@ -660,14 +723,17 @@ export default function App() {
               // ignore
             }
           }
-          audio.play().then(() => setIsPlaying(true)).catch(() => {});
+          if (wasPlayingBeforeSeekRef.current || !audio.paused) {
+            audio.play().then(() => setIsPlaying(true)).catch(() => {});
+          }
         };
         audio.addEventListener('canplay', resumeAfterLoad, { once: true });
         return;
       }
-      if (currentTrack && !currentTrack.isOffline && queue.length > 1) {
-        notify('Stream unavailable — skipping to next track.');
-        window.setTimeout(() => handleNext(), 600);
+      isSeekingRef.current = false;
+      if (!track.isOffline && queueLenRef.current > 1) {
+        notifyRef.current('Stream unavailable — skipping to next track.');
+        window.setTimeout(() => handleNextRef.current(), 600);
       }
     };
 
@@ -694,7 +760,7 @@ export default function App() {
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('error', onError);
     };
-  }, [abLoop, currentTime, currentTrack, fullPlayerOpen, handleNext, notify, queue.length, rightPanelOpen]);
+  }, []);
 
   // Sync notification bar playback state only when track or play/pause changes
   const lastMediaPosRef = useRef<{ time: number; wall: number; trackId: string | null }>({

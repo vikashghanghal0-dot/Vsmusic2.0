@@ -32,6 +32,7 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
     entitlement,
     payments,
     loading,
+    error: vipError,
     loginWithGoogle,
     activatePlan,
     toggleAutoRenew,
@@ -58,7 +59,11 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
       });
       setConfirmTier(null);
     } else {
-      setStatusMsg({ kind: 'err', text: 'Could not activate subscription. Please try again.' });
+      setStatusMsg({
+        kind: 'err',
+        text: vipError || 'Could not activate subscription. Please check your login and try again.',
+      });
+      setConfirmTier(null);
     }
   };
 

@@ -16,11 +16,11 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   auth,
@@ -198,16 +198,31 @@ export function VipProvider({ children }: { children: ReactNode }) {
         setEntitlement(verified);
         setSignedToken(verified.tier === 'free' ? '' : candidateToken);
 
-        // Fetch bounded subcollections in parallel
-        const [paySnap, plSnap, ticketSnap] = await Promise.all([
-          getDocs(query(collection(db, 'users', uid, 'payments'), orderBy('createdAt', 'desc'), limit(25))),
-          getDocs(query(collection(db, 'users', uid, 'playlists'), orderBy('createdAt', 'desc'), limit(50))),
-          getDocs(query(collection(db, 'users', uid, 'supportTickets'), orderBy('createdAt', 'desc'), limit(20))),
+        // Fetch bounded owner-scoped subcollections in parallel (matches hardened firestore.rules without composite index errors)
+        const [payRes, plRes, ticketRes] = await Promise.allSettled([
+          getDocs(query(collection(db, 'users', uid, 'payments'), where('ownerId', '==', uid), limit(30))),
+          getDocs(query(collection(db, 'users', uid, 'playlists'), where('ownerId', '==', uid), limit(50))),
+          getDocs(query(collection(db, 'users', uid, 'supportTickets'), where('ownerId', '==', uid), limit(25))),
         ]);
 
-        setPayments(paySnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRecordDoc, 'id'>) })));
-        setVipPlaylists(plSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<VipPlaylistDoc, 'id'>) })));
-        setSupportTickets(ticketSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicketDoc, 'id'>) })));
+        const byNewest = <T extends { createdAt?: { seconds?: number } }>(arr: T[]) =>
+          [...arr].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+
+        if (payRes.status === 'fulfilled') {
+          setPayments(
+            byNewest(payRes.value.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRecordDoc, 'id'>) }))),
+          );
+        }
+        if (plRes.status === 'fulfilled') {
+          setVipPlaylists(
+            byNewest(plRes.value.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<VipPlaylistDoc, 'id'>) }))),
+          );
+        }
+        if (ticketRes.status === 'fulfilled') {
+          setSupportTickets(
+            byNewest(ticketRes.value.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicketDoc, 'id'>) }))),
+          );
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to load VIP account data.';
         setError(msg);
@@ -285,23 +300,7 @@ export function VipProvider({ children }: { children: ReactNode }) {
           throw new Error(data.error || 'Plan activation failed on server.');
         }
 
-        // Persist synced metadata + immutable payment receipt in Firestore
-        const userRef = doc(db, 'users', user.uid);
-        await updateDoc(userRef, {
-          tier: data.entitlement.tier,
-          planCycle: data.entitlement.cycle,
-          status: data.entitlement.status,
-          expiresAt: data.entitlement.expiresAt,
-          autoRenew: data.entitlement.autoRenew,
-          signedToken: data.signedToken,
-          updatedAt: serverTimestamp(),
-        });
-
-        await addDoc(collection(db, 'users', user.uid, 'payments'), {
-          ...data.paymentRecord,
-          createdAt: serverTimestamp(),
-        });
-
+        // Set server-verified entitlement immediately once server signs the token
         setEntitlement(data.entitlement);
         setSignedToken(data.signedToken);
         setProfile((prev) =>
@@ -318,10 +317,42 @@ export function VipProvider({ children }: { children: ReactNode }) {
             : prev,
         );
 
-        const paySnap = await getDocs(
-          query(collection(db, 'users', user.uid, 'payments'), orderBy('createdAt', 'desc'), limit(25)),
-        );
-        setPayments(paySnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRecordDoc, 'id'>) })));
+        // Persist synced metadata + immutable payment receipt in Firestore
+        const userRef = doc(db, 'users', user.uid);
+        await setDoc(
+          userRef,
+          {
+            uid: user.uid,
+            tier: data.entitlement.tier,
+            planCycle: data.entitlement.cycle,
+            status: data.entitlement.status,
+            expiresAt: data.entitlement.expiresAt,
+            autoRenew: data.entitlement.autoRenew,
+            signedToken: data.signedToken,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ).catch(() => {});
+
+        try {
+          await addDoc(collection(db, 'users', user.uid, 'payments'), {
+            ...data.paymentRecord,
+            createdAt: serverTimestamp(),
+          });
+          const paySnap = await getDocs(
+            query(collection(db, 'users', user.uid, 'payments'), where('ownerId', '==', user.uid), limit(30)),
+          );
+          const rows = paySnap.docs
+            .map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRecordDoc, 'id'>) }))
+            .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+          setPayments(rows);
+        } catch {
+          // Receipt refresh is non-fatal when server entitlement already succeeded
+          setPayments((prev) => [
+            { id: data.paymentRecord!.txRef, ...data.paymentRecord!, createdAt: { seconds: Math.floor(Date.now() / 1000) } },
+            ...prev,
+          ]);
+        }
         return true;
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Subscription activation failed.');

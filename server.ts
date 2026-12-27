@@ -66,11 +66,24 @@ if (firebaseProjectId && getApps().length === 0) {
   initializeApp({ projectId: firebaseProjectId });
 }
 
-// HMAC-SHA256 signing secret (ephemeral fallback if env secret is absent)
-const SIGNING_SECRET = process.env.VIP_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
-if (!process.env.VIP_SIGNING_SECRET) {
-  console.warn('[Vs Music VIP] VIP_SIGNING_SECRET not set; using ephemeral in-memory secret for this session.');
+// HMAC-SHA256 signing secret (persisted locally with 0600 perms if env var is unset so restarts keep tokens valid)
+function resolveSigningSecret(): string {
+  if (process.env.VIP_SIGNING_SECRET) return process.env.VIP_SIGNING_SECRET;
+  const secretFile = path.join(__dirname, '.vip_secret.local');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf-8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
 }
+
+const SIGNING_SECRET = resolveSigningSecret();
 
 function base64UrlEncode(input: Buffer | string): string {
   return Buffer.from(input).toString('base64url');
@@ -685,7 +698,7 @@ async function startServer() {
   if (!isProd) {
     const { createServer } = await import('vite');
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
     });
     app.use(vite.middlewares);

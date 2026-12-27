@@ -26,27 +26,25 @@ export function updateMediaMetadata(track: Track): void {
     ],
   };
 
-  MediaSession.setMetadata(metadata).catch(() => {
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.metadata = new MediaMetadata(metadata);
-      } catch {
-        // ignore unsupported
-      }
+  MediaSession.setMetadata(metadata).catch(() => {});
+  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata(metadata);
+    } catch {
+      // ignore unsupported
     }
-  });
+  }
 }
 
 export function updateMediaPlaybackState(state: 'playing' | 'paused' | 'none'): void {
-  MediaSession.setPlaybackState({ playbackState: state }).catch(() => {
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.playbackState = state;
-      } catch {
-        // ignore
-      }
+  MediaSession.setPlaybackState({ playbackState: state }).catch(() => {});
+  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.playbackState = state;
+    } catch {
+      // ignore
     }
-  });
+  }
 }
 
 export function updateMediaPositionState(
@@ -56,23 +54,19 @@ export function updateMediaPositionState(
 ): void {
   if (!Number.isFinite(duration) || duration <= 0) return;
   const clampedPos = Math.max(0, Math.min(duration, Number.isFinite(position) ? position : 0));
-  MediaSession.setPositionState({
+  const payload = {
     duration,
     position: clampedPos,
     playbackRate: playbackRate > 0 ? playbackRate : 1,
-  }).catch(() => {
-    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.setPositionState({
-          duration,
-          position: clampedPos,
-          playbackRate: playbackRate > 0 ? playbackRate : 1,
-        });
-      } catch {
-        // ignore
-      }
+  };
+  MediaSession.setPositionState(payload).catch(() => {});
+  if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.setPositionState(payload);
+    } catch {
+      // ignore
     }
-  });
+  }
 }
 
 export interface MediaActionCallbacks {

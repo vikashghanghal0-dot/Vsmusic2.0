@@ -6,7 +6,6 @@ import {
   getDocs,
   limit,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -48,11 +47,14 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
     });
     const msgQ = query(
       collection(db, 'listeningRooms', activeRoom.id, 'messages'),
-      orderBy('createdAt', 'asc'),
+      where('roomId', '==', activeRoom.id),
       limit(40),
     );
     const msgUnsub = onSnapshot(msgQ, (snap) => {
-      setMessages(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RoomMessageDoc, 'id'>) })));
+      const sorted = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<RoomMessageDoc, 'id'>) }))
+        .sort((a, b) => (a.createdAt?.seconds || 0) - (b.createdAt?.seconds || 0));
+      setMessages(sorted);
     });
     return () => {
       roomUnsub();

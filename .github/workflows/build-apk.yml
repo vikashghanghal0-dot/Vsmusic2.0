@@ -227,11 +227,11 @@ jobs:
             );
             code = code.replace(
               "notificationManager.createNotificationChannel(channel);",
-              "channel.setShowBadge(false);\n            channel.setSound(null, null);\n            channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);\n            notificationManager.createNotificationChannel(channel);"
+              "channel.setImportance(NotificationManager.IMPORTANCE_DEFAULT);\n            channel.setShowBadge(false);\n            channel.setSound(null, null);\n            channel.enableVibration(false);\n            channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);\n            notificationManager.createNotificationChannel(channel);"
             );
             code = code.replace(
               ".setVisibility(NotificationCompat.VISIBILITY_PUBLIC);",
-              ".setCategory(NotificationCompat.CATEGORY_TRANSPORT)\n            .setColor(0xFFFF2E6E)\n            .setShowWhen(false)\n            .setPriority(NotificationCompat.PRIORITY_LOW)\n            .setColorized(true)\n            .setOngoing(true)\n            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);"
+              ".setCategory(NotificationCompat.CATEGORY_TRANSPORT)\n            .setColor(0xFFFF2E6E)\n            .setShowWhen(false)\n            .setOnlyAlertOnce(true)\n            .setPriority(NotificationCompat.PRIORITY_DEFAULT)\n            .setColorized(true)\n            .setOngoing(true)\n            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);"
             );
             code = code.replace(
               ".putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork)",
