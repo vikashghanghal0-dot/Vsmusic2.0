@@ -74,7 +74,7 @@ export const QueueLyricsDrawer: React.FC<QueueLyricsDrawerProps> = ({
 
   return (
     <aside
-      className="fixed top-0 right-0 bottom-0 md:bottom-[80px] w-full max-w-[340px] z-40 flex flex-col vs-chrome"
+      className="fixed top-0 right-0 bottom-0 md:bottom-[80px] w-full max-w-[340px] z-40 flex flex-col vs-chrome vs-safe-top vs-safe-bottom"
       style={{ borderLeft: '1px solid var(--vs-border)' }}
       aria-label="Queue and lyrics panel"
     >

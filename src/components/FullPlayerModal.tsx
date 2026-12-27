@@ -22,7 +22,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { formatTime } from '../services/musicApi';
-import type { LyricLine, RepeatMode, ThemeConfig, Track } from '../types';
+import type { LyricLine, RepeatMode, SpatialMode, ThemeConfig, Track } from '../types';
 import { Artwork } from './Artwork';
 import { VisualizerBars } from './VisualizerBars';
 
@@ -40,7 +40,7 @@ interface FullPlayerModalProps {
   isOfflineSaved: boolean;
   isPinned: boolean;
   playbackRate: number;
-  is8D: boolean;
+  spatialMode: SpatialMode;
   slowedMode: boolean;
   sleepMinutesLeft: number | null;
   abLoop: { a: number | null; b: number | null };
@@ -65,7 +65,7 @@ interface FullPlayerModalProps {
   onOpenQR: () => void;
   onOpenEQ: () => void;
   onCycleSpeed: () => void;
-  onToggle8D: () => void;
+  onSetSpatialMode: (mode: SpatialMode) => void;
   onToggleSlowed: () => void;
   onCycleSleepTimer: () => void;
   onCycleABLoop: () => void;
@@ -86,7 +86,7 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
   isOfflineSaved,
   isPinned,
   playbackRate,
-  is8D,
+  spatialMode,
   slowedMode,
   sleepMinutesLeft,
   abLoop,
@@ -111,7 +111,7 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
   onOpenQR,
   onOpenEQ,
   onCycleSpeed,
-  onToggle8D,
+  onSetSpatialMode,
   onToggleSlowed,
   onCycleSleepTimer,
   onCycleABLoop,
@@ -160,7 +160,7 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col overflow-y-auto vs-scroll"
+      className="fixed inset-0 z-50 flex flex-col overflow-y-auto vs-scroll vs-safe-top vs-safe-bottom"
       style={{
         background: `radial-gradient(circle at 50% 10%, ${theme.glow1}, ${theme.bg} 62%)`,
         color: 'var(--vs-text)',
@@ -452,15 +452,27 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={onToggle8D}
+              onClick={() => onSetSpatialMode(spatialMode === '8d' ? 'off' : '8d')}
               className="px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 vs-surface vs-surface-hover whitespace-nowrap"
               style={{
-                color: is8D ? 'var(--vs-accent-ink)' : 'var(--vs-text-secondary)',
-                backgroundColor: is8D ? 'var(--vs-accent)' : undefined,
+                color: spatialMode === '8d' ? 'var(--vs-accent-ink)' : 'var(--vs-text-secondary)',
+                backgroundColor: spatialMode === '8d' ? 'var(--vs-accent)' : undefined,
               }}
             >
               <Volume2 className="w-3.5 h-3.5" />
               8D Audio
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetSpatialMode(spatialMode === '4d' ? 'off' : '4d')}
+              className="px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1.5 vs-surface vs-surface-hover whitespace-nowrap"
+              style={{
+                color: spatialMode === '4d' ? 'var(--vs-accent-ink)' : 'var(--vs-text-secondary)',
+                backgroundColor: spatialMode === '4d' ? 'var(--vs-accent)' : undefined,
+              }}
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              4D Audio
             </button>
             <button
               type="button"

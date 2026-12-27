@@ -264,3 +264,20 @@ input[type='range'].vs-slider::-moz-range-thumb {
     scroll-behavior: auto;
   }
 }
+
+/* Safe-area inset helpers for Android edge-to-edge, notches, Dynamic Island & gesture bars */
+.vs-safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.vs-safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.vs-sticky-safe-top {
+  top: env(safe-area-inset-top, 0px);
+}
+
+.vs-mini-player-pos {
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+}

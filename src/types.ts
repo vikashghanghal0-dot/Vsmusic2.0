@@ -15,6 +15,8 @@ export type RepeatMode = 'off' | 'all' | 'one';
 
 export type AmbientMode = 'off' | 'rain' | 'wind' | 'lofi';
 
+export type SpatialMode = 'off' | '4d' | '8d';
+
 export type MovieCategory = 'bollywood' | 'south' | 'old';
 
 export type MovieWatchStatus = 'none' | 'plan' | 'watching' | 'watched';

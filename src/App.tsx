@@ -89,6 +89,7 @@ import type {
   OfflineRecord,
   PlaylistMap,
   RepeatMode,
+  SpatialMode,
   TabId,
   ThemeConfig,
   Track,
@@ -252,7 +253,7 @@ export default function App() {
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [playbackRate, setPlaybackRate] = useState(1);
   const [slowedMode, setSlowedMode] = useState(false);
-  const [is8D, setIs8D] = useState(false);
+  const [spatialMode, setSpatialMode] = useState<SpatialMode>('off');
   const [ambientMode, setAmbientMode] = useState<AmbientMode>('off');
   const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
   const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
@@ -363,16 +364,21 @@ export default function App() {
       if (offlineBlob) {
         src = URL.createObjectURL(offlineBlob);
         activeBlobUrlRef.current = src;
-        // Local same-origin blobs support full Web Audio EQ/Analyser safely
-        audioEngine.attachElement(audio, false);
+        audio.removeAttribute('crossorigin');
       } else {
-        // Remote streams avoid crossOrigin issues so every song plays reliably
-        audioEngine.attachElement(audio, true);
+        // JioSaavn, iTunes & Audius all send Access-Control-Allow-Origin: *
+        // Enabling anonymous CORS unlocks live 8D/4D spatial audio, 5-band EQ & live visualizer
+        audio.crossOrigin = 'anonymous';
       }
 
       audio.src = src;
       audio.volume = isMuted ? 0 : volume;
       audio.playbackRate = slowedMode ? 0.85 : playbackRate;
+
+      // Ensure Web Audio studio graph is attached and resumed inside user gesture
+      audioEngine.attachElement(audio);
+      audioEngine.setEQGains(eqGains);
+      audioEngine.setSpatialMode(spatialMode);
 
       try {
         await audio.play();
@@ -419,7 +425,7 @@ export default function App() {
         setLyricsLoading(false);
       });
     },
-    [isMuted, notify, playbackRate, quality, slowedMode, volume]
+    [eqGains, isMuted, notify, playbackRate, quality, slowedMode, spatialMode, volume]
   );
 
   const playFromList = useCallback(
@@ -448,6 +454,7 @@ export default function App() {
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
     if (!audio || !currentTrack) return;
+    audioEngine.ensureContext();
     if (audio.paused) {
       audio.play().then(() => setIsPlaying(true)).catch(() => {});
     } else {
@@ -862,11 +869,17 @@ export default function App() {
       <OfflineIndicator />
 
       {/* Hidden Master Audio Element */}
-      <audio ref={audioRef} preload="metadata" playsInline className="hidden" />
+      <audio
+        ref={audioRef}
+        crossOrigin="anonymous"
+        preload="metadata"
+        playsInline
+        className="hidden"
+      />
 
       {/* Desktop Left Sidebar Rail */}
       <aside
-        className="hidden md:flex md:flex-col w-[236px] shrink-0 fixed top-0 left-0 bottom-[80px] z-30 vs-chrome p-4"
+        className="hidden md:flex md:flex-col w-[236px] shrink-0 fixed top-0 left-0 bottom-[80px] z-30 vs-chrome vs-safe-top p-4"
         style={{
           borderRight: '1px solid var(--vs-border)',
           bottom: currentTrack ? '80px' : '0px',
@@ -1005,9 +1018,10 @@ export default function App() {
       >
         {/* Top Admin Header Strip */}
         <div
-          className="px-3.5 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-2.5 vs-chrome"
+          className="vs-safe-top px-3.5 sm:px-6 lg:px-8 vs-chrome"
           style={{ borderBottom: '1px solid var(--vs-border)' }}
         >
+        <div className="py-2.5 flex items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={() => setCreatorModalOpen(true)}
@@ -1055,10 +1069,11 @@ export default function App() {
             </a>
           </div>
         </div>
+        </div>
 
         {/* Top Bar (Search & Quick Actions) */}
         <header
-          className="sticky top-0 z-20 px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 vs-chrome"
+          className="sticky vs-sticky-safe-top z-20 px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 vs-chrome"
           style={{ borderBottom: '1px solid var(--vs-border)' }}
         >
           {/* Mobile Brand Mark */}
@@ -1789,10 +1804,11 @@ export default function App() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] grid grid-cols-4 items-center vs-bottom-nav px-2"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 vs-bottom-nav vs-safe-bottom px-2"
         style={{ borderTop: '1px solid var(--vs-border)' }}
         aria-label="Mobile navigation"
       >
+      <div className="h-[62px] grid grid-cols-4 items-center">
         {navItems.slice(0, 4).map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -1809,6 +1825,7 @@ export default function App() {
             </button>
           );
         })}
+      </div>
       </nav>
 
       {/* Bottom Persistent Player (Desktop bar + Mobile mini player) */}
@@ -1902,7 +1919,7 @@ export default function App() {
         isOfflineSaved={currentTrack ? offlineIds.has(currentTrack.id) : false}
         isPinned={currentTrack ? pinnedTrack?.id === currentTrack.id : false}
         playbackRate={slowedMode ? 0.85 : playbackRate}
-        is8D={is8D}
+        spatialMode={spatialMode}
         slowedMode={slowedMode}
         sleepMinutesLeft={sleepMinutesLeft}
         abLoop={abLoop}
@@ -1945,13 +1962,19 @@ export default function App() {
         onOpenQR={() => setPosterModalOpen(true)}
         onOpenEQ={() => setEqModalOpen(true)}
         onCycleSpeed={cycleSpeed}
-        onToggle8D={() => {
-          setIs8D((prev) => {
-            const next = !prev;
-            audioEngine.set8D(next);
-            notify(next ? '8D spatial audio enabled (local tracks).' : '8D audio turned off.');
-            return next;
-          });
+        onSetSpatialMode={(mode) => {
+          setSpatialMode(mode);
+          if (audioRef.current) {
+            audioEngine.attachElement(audioRef.current);
+          }
+          audioEngine.setSpatialMode(mode);
+          notify(
+            mode === '8d'
+              ? '8D 360° Spatial Audio ON (use headphones!).'
+              : mode === '4d'
+              ? '4D Concert Hall Audio ON (use headphones!).'
+              : 'Spatial audio turned off.'
+          );
         }}
         onToggleSlowed={() => setSlowedMode((s) => !s)}
         onCycleSleepTimer={cycleSleepTimer}
@@ -1971,7 +1994,7 @@ export default function App() {
         eqGains={eqGains}
         ambientMode={ambientMode}
         quality={quality}
-        is8D={is8D}
+        spatialMode={spatialMode}
         onSetGain={(idx, val) => {
           setEqGains((prev) => {
             const next = [...prev] as [number, number, number, number, number];
@@ -1989,12 +2012,19 @@ export default function App() {
           setQuality(q);
           notify(`Preferred quality set to ${q} kbps.`);
         }}
-        onToggle8D={() => {
-          setIs8D((prev) => {
-            const next = !prev;
-            audioEngine.set8D(next);
-            return next;
-          });
+        onSetSpatialMode={(mode) => {
+          setSpatialMode(mode);
+          if (audioRef.current) {
+            audioEngine.attachElement(audioRef.current);
+          }
+          audioEngine.setSpatialMode(mode);
+          notify(
+            mode === '8d'
+              ? '8D 360° Spatial Audio ON (use headphones!).'
+              : mode === '4d'
+              ? '4D Concert Hall Audio ON (use headphones!).'
+              : 'Spatial audio turned off.'
+          );
         }}
         onClose={() => setEqModalOpen(false)}
       />

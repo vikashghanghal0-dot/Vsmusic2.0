@@ -100,7 +100,7 @@ jobs:
             done
           fi
 
-          # Request POST_NOTIFICATIONS runtime permission on Android 13+ so media notification shows
+          # Request POST_NOTIFICATIONS + fix status bar / camera cutout / Dynamic Island overlap across Android 10-16
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java" | head -n 1 || true)
           if [ -n "$MAIN_ACT" ]; then
             cat > "$MAIN_ACT" << 'EOF'
@@ -108,16 +108,51 @@ jobs:
 
           import android.Manifest;
           import android.content.pm.PackageManager;
+          import android.graphics.Color;
           import android.os.Build;
           import android.os.Bundle;
+          import android.view.View;
+          import android.view.Window;
           import androidx.core.app.ActivityCompat;
           import androidx.core.content.ContextCompat;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+
+                  Window window = getWindow();
+                  int barColor = Color.parseColor("#0f070c");
+                  window.setStatusBarColor(barColor);
+                  window.setNavigationBarColor(barColor);
+
+                  WindowInsetsControllerCompat controller =
+                          WindowCompat.getInsetsController(window, window.getDecorView());
+                  if (controller != null) {
+                      controller.setAppearanceLightStatusBars(false);
+                      controller.setAppearanceLightNavigationBars(false);
+                  }
+
+                  View contentView = findViewById(android.R.id.content);
+                  if (contentView != null) {
+                      contentView.setBackgroundColor(barColor);
+                      ViewCompat.setOnApplyWindowInsetsListener(contentView, (v, insets) -> {
+                          Insets bars = insets.getInsets(
+                                  WindowInsetsCompat.Type.systemBars() |
+                                  WindowInsetsCompat.Type.displayCutout()
+                          );
+                          v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                          return WindowInsetsCompat.CONSUMED;
+                      });
+                      ViewCompat.requestApplyInsets(contentView);
+                  }
+
                   if (Build.VERSION.SDK_INT >= 33) {
                       if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                               != PackageManager.PERMISSION_GRANTED) {
@@ -132,6 +167,64 @@ jobs:
           }
           EOF
           fi
+
+          # Set dark status bar, navigation bar & opt out of forced edge-to-edge on Android 15
+          STYLES_XML="android/app/src/main/res/values/styles.xml"
+          if [ -f "$STYLES_XML" ]; then
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/src/main/res/values/styles.xml";
+              let s = fs.readFileSync(p, "utf8");
+              if (!s.includes("android:statusBarColor")) {
+                s = s.replace(
+                  /(<style[^>]*name="AppTheme\.NoActionBar"[^>]*>)/,
+                  `$1\n        <item name="android:statusBarColor">#0f070c</item>\n        <item name="android:navigationBarColor">#0f070c</item>\n        <item name="android:windowLightStatusBar">false</item>\n        <item name="android:windowBackground">#0f070c</item>`
+                );
+                fs.writeFileSync(p, s);
+              }
+            '
+          fi
+
+          # Enhance @capgo/capacitor-media-session for Dynamic Island / Live Alerts / Fluid Cloud / Now Bar
+          node -e '
+            const fs = require("fs");
+            const path = "node_modules/@capgo/capacitor-media-session/android/src/main/java/com/capgo/mediasession/MediaSessionService.java";
+            if (!fs.existsSync(path)) {
+              console.log("MediaSessionService.java not found, skipping patch");
+              process.exit(0);
+            }
+            let code = fs.readFileSync(path, "utf8");
+            if (code.includes("CATEGORY_TRANSPORT")) {
+              console.log("MediaSessionService already patched");
+              process.exit(0);
+            }
+            code = code.replace(
+              "import android.graphics.Bitmap;",
+              "import android.graphics.Bitmap;\nimport android.graphics.Canvas;\nimport android.graphics.drawable.BitmapDrawable;\nimport android.graphics.drawable.Drawable;\nimport android.media.AudioAttributes;\nimport android.media.AudioFocusRequest;\nimport android.media.AudioManager;"
+            );
+            code = code.replace(
+              "private MediaSessionPlugin plugin;",
+              "private MediaSessionPlugin plugin;\n    private AudioManager audioManager;\n    private AudioFocusRequest audioFocusRequest;\n    private Bitmap appIconBitmap;\n\n    private Bitmap getFallbackArtwork() {\n        if (appIconBitmap != null) return appIconBitmap;\n        try {\n            Drawable d = getPackageManager().getApplicationIcon(getApplicationInfo());\n            if (d instanceof BitmapDrawable) {\n                appIconBitmap = ((BitmapDrawable) d).getBitmap();\n                return appIconBitmap;\n            }\n            int w = Math.max(192, d.getIntrinsicWidth());\n            int h = Math.max(192, d.getIntrinsicHeight());\n            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);\n            Canvas canvas = new Canvas(bmp);\n            d.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());\n            d.draw(canvas);\n            appIconBitmap = bmp;\n            return appIconBitmap;\n        } catch (Exception e) {\n            return null;\n        }\n    }\n\n    private void requestFocusIfPlaying() {\n        if (audioManager == null) {\n            audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);\n        }\n        if (audioManager == null) return;\n        if (playbackState == PlaybackStateCompat.STATE_PLAYING) {\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n                if (audioFocusRequest == null) {\n                    AudioAttributes attrs = new AudioAttributes.Builder()\n                        .setUsage(AudioAttributes.USAGE_MEDIA)\n                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)\n                        .build();\n                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)\n                        .setAudioAttributes(attrs)\n                        .setAcceptsDelayedFocusGain(false)\n                        .build();\n                }\n                audioManager.requestAudioFocus(audioFocusRequest);\n            } else {\n                audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);\n            }\n        } else if (playbackState == PlaybackStateCompat.STATE_NONE) {\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {\n                audioManager.abandonAudioFocusRequest(audioFocusRequest);\n            }\n        }\n    }"
+            );
+            code = code.replace(
+              ".setVisibility(NotificationCompat.VISIBILITY_PUBLIC);",
+              ".setCategory(NotificationCompat.CATEGORY_TRANSPORT)\n            .setShowWhen(false)\n            .setPriority(NotificationCompat.PRIORITY_LOW)\n            .setColorized(true)\n            .setOngoing(true)\n            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);"
+            );
+            code = code.replace(
+              ".putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork)",
+              ".putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title)\n                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, artist)\n                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork != null ? artwork : getFallbackArtwork())\n                .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artwork != null ? artwork : getFallbackArtwork())\n                .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artwork != null ? artwork : getFallbackArtwork())"
+            );
+            code = code.replace(
+              "notificationBuilder.setContentTitle(title).setContentText(artist + \" - \" + album).setLargeIcon(artwork);",
+              "String subtitle = (album != null && !album.isEmpty() && !\"Vs Music\".equals(album)) ? (artist + \" - \" + album) : artist;\n            Bitmap displayArt = artwork != null ? artwork : getFallbackArtwork();\n            notificationBuilder.setContentTitle(title).setContentText(subtitle).setLargeIcon(displayArt).setOngoing(playbackState == PlaybackStateCompat.STATE_PLAYING);"
+            );
+            code = code.replace(
+              "mediaSession.setPlaybackState(playbackStateBuilder.build());\n            playbackStateUpdate = false;",
+              "mediaSession.setPlaybackState(playbackStateBuilder.build());\n            requestFocusIfPlaying();\n            playbackStateUpdate = false;"
+            );
+            fs.writeFileSync(path, code);
+            console.log("Patched MediaSessionService.java for Dynamic Island / Live Alerts!");
+          '
 
       - name: Build Debug APK
         working-directory: android

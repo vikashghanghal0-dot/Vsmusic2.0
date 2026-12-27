@@ -31,6 +31,7 @@ import type {
   AudioQuality,
   ListeningStats,
   PlaylistMap,
+  SpatialMode,
   ThemeConfig,
   Track,
 } from '../types';
@@ -96,24 +97,24 @@ export const EqualizerModal: React.FC<{
   eqGains: [number, number, number, number, number];
   ambientMode: AmbientMode;
   quality: AudioQuality;
-  is8D: boolean;
+  spatialMode: SpatialMode;
   onSetGain: (index: number, value: number) => void;
   onApplyPreset: (gains: [number, number, number, number, number]) => void;
   onSetAmbient: (mode: AmbientMode) => void;
   onSetQuality: (q: AudioQuality) => void;
-  onToggle8D: () => void;
+  onSetSpatialMode: (mode: SpatialMode) => void;
   onClose: () => void;
 }> = ({
   isOpen,
   eqGains,
   ambientMode,
   quality,
-  is8D,
+  spatialMode,
   onSetGain,
   onApplyPreset,
   onSetAmbient,
   onSetQuality,
-  onToggle8D,
+  onSetSpatialMode,
   onClose,
 }) => {
   if (!isOpen) return null;
@@ -224,17 +225,32 @@ export const EqualizerModal: React.FC<{
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={onToggle8D}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold"
-            style={{
-              backgroundColor: is8D ? 'var(--vs-accent)' : 'var(--vs-surface)',
-              color: is8D ? 'var(--vs-accent-ink)' : 'var(--vs-text-secondary)',
-            }}
-          >
-            8D Spatial: {is8D ? 'On' : 'Off'}
-          </button>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs mr-1" style={{ color: 'var(--vs-muted)' }}>
+              Spatial
+            </span>
+            {([
+              { id: 'off', label: 'Off' },
+              { id: '4d', label: '4D' },
+              { id: '8d', label: '8D' },
+            ] as { id: SpatialMode; label: string }[]).map((opt) => {
+              const active = spatialMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSetSpatialMode(opt.id)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold"
+                  style={{
+                    backgroundColor: active ? 'var(--vs-accent)' : 'var(--vs-surface)',
+                    color: active ? 'var(--vs-accent-ink)' : 'var(--vs-text-secondary)',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
     </ModalShell>

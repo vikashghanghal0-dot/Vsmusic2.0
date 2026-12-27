@@ -80,7 +80,7 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
     <>
       {/* Mobile Compact Mini Player (sits cleanly above bottom tab bar) */}
       <div
-        className="md:hidden fixed left-2.5 right-2.5 bottom-[68px] z-30 rounded-2xl overflow-hidden vs-chrome"
+        className="md:hidden fixed left-2.5 right-2.5 vs-mini-player-pos z-30 rounded-2xl overflow-hidden vs-chrome"
         style={{
           border: '1px solid var(--vs-border-strong)',
           boxShadow: 'inset 0 1px 0 var(--vs-glass-highlight), 0 12px 32px rgba(0, 0, 0, 0.45)',
