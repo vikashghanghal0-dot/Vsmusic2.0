@@ -273,6 +273,30 @@ class AudioEngine {
     });
   }
 
+  public setProEQGains20(gains20: number[]): void {
+    if (!Array.isArray(gains20) || gains20.length === 0) return;
+    // Map 20-band audiophile curve cleanly across our 5 click-free studio filters + low-shelf bass boost
+    // Average adjacent bands so transitions are phase-smooth and zero-CPU on Android WebView
+    const avg = (slice: number[]) =>
+      slice.length ? slice.reduce((a, b) => a + b, 0) / slice.length : 0;
+    const g0 = avg(gains20.slice(0, 4));   // 25–50 Hz sub-bass
+    const g1 = avg(gains20.slice(4, 8));   // 63–160 Hz punch
+    const g2 = avg(gains20.slice(8, 12));  // 250–1k Hz mids
+    const g3 = avg(gains20.slice(12, 16)); // 1.6k–6.3k Hz presence/vocals
+    const g4 = avg(gains20.slice(16, 20)); // 8k–16k Hz air/brilliance
+    this.setEQGains([g0, g1, g2, g3, g4]);
+  }
+
+  public setBassBoostDb(db: number): void {
+    if (!this.bassBoost4D || !this.ctx) return;
+    const clamped = Math.max(0, Math.min(8, db));
+    try {
+      this.bassBoost4D.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.05);
+    } catch {
+      // ignore
+    }
+  }
+
   public setSpatialMode(mode: SpatialMode): void {
     this.spatialMode = mode;
     this.ensureContext();

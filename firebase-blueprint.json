@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "UserVipProfile": {
+      "title": "UserVipProfile",
+      "description": "Authenticated user profile, server-signed VIP membership state, and cross-device personalization settings. Isolated strictly to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "tier": { "type": "string", "enum": ["free", "silver", "gold", "diamond"] },
+        "planCycle": { "type": "string", "enum": ["none", "monthly", "quarterly", "yearly"] },
+        "status": { "type": "string", "enum": ["inactive", "active", "cancelled", "expired"] },
+        "expiresAt": { "type": "number" },
+        "autoRenew": { "type": "boolean" },
+        "signedToken": { "type": "string", "maxLength": 1200 },
+        "customThemeId": { "type": "string", "maxLength": 64 },
+        "customAppIcon": { "type": "string", "maxLength": 64 },
+        "playerBgPreset": { "type": "string", "maxLength": 64 },
+        "crossfadeSec": { "type": "number" },
+        "gapless": { "type": "boolean" },
+        "karaokeEnabled": { "type": "boolean" },
+        "customCategories": { "type": "array" },
+        "favArtists": { "type": "array" },
+        "eqPresetName": { "type": "string", "maxLength": 64 },
+        "eqBandsCount": { "type": "number" },
+        "eqGains20": { "type": "array" },
+        "totalListeningMinutes": { "type": "number" },
+        "totalTracksPlayed": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tier", "planCycle", "status", "expiresAt", "autoRenew", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Immutable sandbox subscription order and payment history record owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planTier": { "type": "string", "enum": ["silver", "gold", "diamond"] },
+        "cycle": { "type": "string", "enum": ["monthly", "quarterly", "yearly"] },
+        "amountINR": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "status": { "type": "string", "enum": ["completed", "upgraded", "downgraded", "restored"] },
+        "txRef": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "expiresAt": { "type": "number" },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "planTier", "cycle", "amountINR", "currency", "status", "txRef", "expiresAt", "createdAt"]
+    },
+    "VipPlaylist": {
+      "title": "VipPlaylist",
+      "description": "User-owned private, custom, or AI-generated playlist synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "isPrivate": { "type": "boolean" },
+        "isAiGenerated": { "type": "boolean" },
+        "moodTag": { "type": "string", "maxLength": 40 },
+        "tracks": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "isPrivate", "isAiGenerated", "tracks", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Priority VIP customer support request submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "tier": { "type": "string", "enum": ["free", "silver", "gold", "diamond"] },
+        "status": { "type": "string", "enum": ["open", "priority", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subject", "message", "tier", "status", "createdAt", "updatedAt"]
+    },
+    "ListeningRoom": {
+      "title": "ListeningRoom",
+      "description": "Shared real-time VIP Listening Room where friends sync playback and chat.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "maxLength": 64 },
+        "currentTrackTitle": { "type": "string", "maxLength": 160 },
+        "currentTrackArtist": { "type": "string", "maxLength": 160 },
+        "currentTrackArtwork": { "type": "string", "maxLength": 500 },
+        "currentTrackUrl": { "type": "string", "maxLength": 800 },
+        "isPlaying": { "type": "boolean" },
+        "positionSec": { "type": "number" },
+        "status": { "type": "string", "enum": ["live", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "hostUid", "hostName", "isPlaying", "positionSec", "status", "createdAt", "updatedAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Chat message inside a VIP Listening Room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "senderUid", "senderName", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserVipProfile" },
+      "description": "Owner-isolated VIP profile, entitlement token, and cross-device preferences."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Owner-isolated immutable subscription payment history."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/VipPlaylist" },
+      "description": "Owner-isolated private, custom, and AI-generated playlists."
+    },
+    "/users/{userId}/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Owner-isolated priority VIP customer support tickets."
+    },
+    "/listeningRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/ListeningRoom" },
+      "description": "VIP Listening Rooms synchronized across friends."
+    },
+    "/listeningRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Live chat messages within a VIP Listening Room."
+    }
+  }
+}

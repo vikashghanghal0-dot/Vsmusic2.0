@@ -3,6 +3,7 @@ import {
   BarChart3,
   Clapperboard,
   CloudRain,
+  Crown,
   Disc3,
   Download,
   Dumbbell,
@@ -62,6 +63,9 @@ import {
   SUGGEST_SEEDS,
   THEMES,
 } from './constants';
+import { EXCLUSIVE_VIP_THEMES } from './constants/vip';
+import { VipDashboard } from './components/vip/VipDashboard';
+import { useVip } from './context/VipContext';
 import { audioEngine } from './services/audioEngine';
 import {
   deduplicateTracks,
@@ -123,10 +127,20 @@ export default function App() {
   const [themeId, setThemeId] = useState<string>(() =>
     readStorage('vs_theme_id_v2', THEMES[0].id)
   );
-  const theme: ThemeConfig = useMemo(
-    () => THEMES.find((t) => t.id === themeId) || THEMES[0],
-    [themeId]
-  );
+  const { verifiedTier, hasTier } = useVip();
+  const [vipOpen, setVipOpen] = useState(false);
+  const [karaokeMode, setKaraokeMode] = useState(false);
+  const [crossfadeSec, setCrossfadeSec] = useState(0);
+  const [gapless, setGapless] = useState(true);
+  const [playerBgPreset, setPlayerBgPreset] = useState('default');
+  const [customAppIcon, setCustomAppIcon] = useState('classic');
+  const [customAlbumArt, setCustomAlbumArt] = useState('');
+
+  const theme: ThemeConfig = useMemo(() => {
+    const vipMatch = EXCLUSIVE_VIP_THEMES.find((t) => t.id === themeId);
+    if (vipMatch && hasTier(vipMatch.requiredTier)) return vipMatch;
+    return THEMES.find((t) => t.id === themeId) || THEMES[0];
+  }, [themeId, hasTier]);
 
   // Apply CSS custom properties whenever theme changes
   useEffect(() => {
@@ -1103,11 +1117,30 @@ export default function App() {
           </div>
         </div>
 
+        {/* VIP Dashboard Button */}
+        <button
+          type="button"
+          onClick={() => setVipOpen(true)}
+          className="mt-4 w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-extrabold cursor-pointer transition-transform active:scale-95 shadow-[0_0_20px_rgba(212,175,55,0.22)]"
+          style={{
+            background: 'linear-gradient(135deg, #b8860b 0%, #f5d77a 52%, #d4af37 100%)',
+            color: '#090704',
+          }}
+        >
+          <span className="flex items-center gap-2">
+            <Crown className="w-4 h-4" />
+            <span>VIP Studio</span>
+          </span>
+          <span className="rounded-full bg-black/20 px-2 py-0.5 text-[9px] uppercase tracking-wider">
+            {verifiedTier === 'free' ? 'Pro' : verifiedTier}
+          </span>
+        </button>
+
         {/* Admin Card */}
         <button
           type="button"
           onClick={() => setCreatorModalOpen(true)}
-          className="mt-4 pt-3 flex items-center gap-2.5 text-left focus:outline-none hover:opacity-90"
+          className="mt-3 pt-3 flex items-center gap-2.5 text-left focus:outline-none hover:opacity-90"
           style={{ borderTop: '1px solid var(--vs-border)' }}
         >
           <img
@@ -1165,6 +1198,18 @@ export default function App() {
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setVipOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-extrabold whitespace-nowrap cursor-pointer shadow-[0_0_14px_rgba(212,175,55,0.3)]"
+              style={{
+                background: 'linear-gradient(135deg, #b8860b 0%, #f5d77a 55%, #d4af37 100%)',
+                color: '#090704',
+              }}
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>{verifiedTier === 'free' ? 'VIP' : verifiedTier.toUpperCase()}</span>
+            </button>
             <a
               href={CREATOR_INFO.whatsappUrl}
               target="_blank"
@@ -2529,6 +2574,82 @@ export default function App() {
         onNext={handleNext}
         onPrev={handlePrev}
         onClose={() => setCarModeOpen(false)}
+      />
+
+      <VipDashboard
+        open={vipOpen}
+        onClose={() => setVipOpen(false)}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        stats={stats}
+        spatialMode={spatialMode}
+        onSpatialChange={(m) => {
+          setSpatialMode(m);
+          if (audioRef.current) audioEngine.attachElement(audioRef.current);
+          audioEngine.setSpatialMode(m);
+        }}
+        slowedReverb={slowedMode}
+        onSlowedReverbChange={(v) => setSlowedMode(v)}
+        karaokeMode={karaokeMode}
+        onKaraokeChange={setKaraokeMode}
+        crossfadeSec={crossfadeSec}
+        onCrossfadeChange={setCrossfadeSec}
+        gapless={gapless}
+        onGaplessChange={setGapless}
+        activeThemeId={theme.id}
+        onSelectTheme={(id) => {
+          setThemeId(id);
+          notify('VIP Theme applied!');
+        }}
+        playerBgPreset={playerBgPreset}
+        onSelectPlayerBg={setPlayerBgPreset}
+        customAppIcon={customAppIcon}
+        onSelectAppIcon={setCustomAppIcon}
+        customAlbumArt={customAlbumArt}
+        onCustomAlbumArtChange={setCustomAlbumArt}
+        sleepMinutes={sleepMinutesLeft || 0}
+        onSetSleepTimer={(mins) => {
+          if (mins <= 0) {
+            setSleepEndAt(null);
+            notify('Sleep timer turned off.');
+          } else {
+            setSleepEndAt(Date.now() + mins * 60 * 1000);
+            notify(`Sleep timer set for ${mins} min.`);
+          }
+        }}
+        onPlayQuery={(q) => {
+          setActiveTab('music');
+          setSearchInput(q);
+          runSearch(q, q);
+        }}
+        onApplyDjFx={(fx, cf) => {
+          if (audioRef.current) audioEngine.attachElement(audioRef.current);
+          const f = fx.toLowerCase();
+          if (f === '8d') {
+            setSpatialMode('8d');
+            setSlowedMode(false);
+            audioEngine.setSpatialMode('8d');
+          } else if (f === '4d') {
+            setSpatialMode('4d');
+            setSlowedMode(false);
+            audioEngine.setSpatialMode('4d');
+          } else if (f === 'slowed') {
+            setSpatialMode('off');
+            setSlowedMode(true);
+            audioEngine.setSpatialMode('off');
+          } else if (f === 'bass') {
+            setSpatialMode('off');
+            setSlowedMode(false);
+            audioEngine.setSpatialMode('off');
+            audioEngine.setBassBoostDb(5);
+          } else {
+            setSpatialMode('off');
+            setSlowedMode(false);
+            audioEngine.setSpatialMode('off');
+          }
+          if (cf >= 0 && cf <= 12) setCrossfadeSec(cf);
+          notify(`AI DJ tuned sound: ${fx.toUpperCase()} + ${cf}s crossfade`);
+        }}
       />
 
       {/* Toast */}

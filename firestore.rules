@@ -1,0 +1,313 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Reusable Hardened Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'vikashghanghal0@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidUserVipProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'tier', 'planCycle', 'status', 'expiresAt', 'autoRenew', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'tier', 'planCycle', 'status', 'expiresAt',
+          'autoRenew', 'signedToken', 'customThemeId', 'customAppIcon', 'playerBgPreset',
+          'crossfadeSec', 'gapless', 'karaokeEnabled', 'customCategories', 'favArtists',
+          'eqPresetName', 'eqBandsCount', 'eqGains20', 'totalListeningMinutes',
+          'totalTracksPlayed', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 200))
+        && data.tier in ['free', 'silver', 'gold', 'diamond']
+        && data.planCycle in ['none', 'monthly', 'quarterly', 'yearly']
+        && data.status in ['inactive', 'active', 'cancelled', 'expired']
+        && data.expiresAt is number && data.expiresAt >= 0
+        && data.autoRenew is bool
+        && (!('signedToken' in data) || (data.signedToken is string && data.signedToken.size() <= 1200))
+        && (!('customThemeId' in data) || (data.customThemeId is string && data.customThemeId.size() <= 64))
+        && (!('customAppIcon' in data) || (data.customAppIcon is string && data.customAppIcon.size() <= 64))
+        && (!('playerBgPreset' in data) || (data.playerBgPreset is string && data.playerBgPreset.size() <= 64))
+        && (!('crossfadeSec' in data) || (data.crossfadeSec is number && data.crossfadeSec >= 0 && data.crossfadeSec <= 12))
+        && (!('gapless' in data) || data.gapless is bool)
+        && (!('karaokeEnabled' in data) || data.karaokeEnabled is bool)
+        && (!('customCategories' in data) || (data.customCategories is list && data.customCategories.size() <= 12 && (data.customCategories.size() == 0 || data.customCategories[0] is string)))
+        && (!('favArtists' in data) || (data.favArtists is list && data.favArtists.size() <= 30 && (data.favArtists.size() == 0 || data.favArtists[0] is string)))
+        && (!('eqPresetName' in data) || (data.eqPresetName is string && data.eqPresetName.size() <= 64))
+        && (!('eqBandsCount' in data) || (data.eqBandsCount is number && (data.eqBandsCount == 5 || data.eqBandsCount == 10 || data.eqBandsCount == 20)))
+        && (!('eqGains20' in data) || (data.eqGains20 is list && data.eqGains20.size() <= 20 && (data.eqGains20.size() == 0 || data.eqGains20[0] is number)))
+        && (!('totalListeningMinutes' in data) || (data.totalListeningMinutes is number && data.totalListeningMinutes >= 0))
+        && (!('totalTracksPlayed' in data) || (data.totalTracksPlayed is number && data.totalTracksPlayed >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data, userId) {
+      return data.keys().hasAll(['ownerId', 'planTier', 'cycle', 'amountINR', 'currency', 'status', 'txRef', 'expiresAt', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'planTier', 'cycle', 'amountINR', 'currency', 'status', 'txRef', 'expiresAt', 'note', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.planTier in ['silver', 'gold', 'diamond']
+        && data.cycle in ['monthly', 'quarterly', 'yearly']
+        && data.amountINR is number && data.amountINR >= 0 && data.amountINR <= 100000
+        && data.currency == 'INR'
+        && data.status in ['completed', 'upgraded', 'downgraded', 'restored']
+        && data.txRef is string && data.txRef.size() >= 4 && data.txRef.size() <= 120
+        && data.expiresAt is number && data.expiresAt >= 0
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVipPlaylist(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'isPrivate', 'isAiGenerated', 'tracks', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'isPrivate', 'isAiGenerated', 'moodTag', 'tracks', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('description' in data) || (data.description is string && data.description.size() <= 240))
+        && data.isPrivate is bool
+        && data.isAiGenerated is bool
+        && (!('moodTag' in data) || (data.moodTag is string && data.moodTag.size() <= 40))
+        && data.tracks is list && data.tracks.size() <= 100
+        && (data.tracks.size() == 0 || data.tracks[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportTicket(data, userId) {
+      return data.keys().hasAll(['ownerId', 'subject', 'message', 'tier', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'subject', 'message', 'tier', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1200
+        && data.tier in ['free', 'silver', 'gold', 'diamond']
+        && data.status in ['open', 'priority', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidListeningRoom(data) {
+      return data.keys().hasAll(['code', 'name', 'hostUid', 'hostName', 'isPlaying', 'positionSec', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'code', 'name', 'hostUid', 'hostName', 'currentTrackTitle', 'currentTrackArtist',
+          'currentTrackArtwork', 'currentTrackUrl', 'isPlaying', 'positionSec', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 12 && data.code.matches('^[A-Z0-9]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 64
+        && data.hostUid is string && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() <= 64
+        && (!('currentTrackTitle' in data) || (data.currentTrackTitle is string && data.currentTrackTitle.size() <= 160))
+        && (!('currentTrackArtist' in data) || (data.currentTrackArtist is string && data.currentTrackArtist.size() <= 160))
+        && (!('currentTrackArtwork' in data) || (data.currentTrackArtwork is string && data.currentTrackArtwork.size() <= 500))
+        && (!('currentTrackUrl' in data) || (data.currentTrackUrl is string && data.currentTrackUrl.size() <= 800))
+        && data.isPlaying is bool
+        && data.positionSec is number && data.positionSec >= 0 && data.positionSec <= 86400
+        && data.status in ['live', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMessage(data, roomId) {
+      return data.keys().hasAll(['roomId', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'senderUid', 'senderName', 'text', 'createdAt'])
+        && data.roomId is string && data.roomId == roomId && isValidId(data.roomId)
+        && data.senderUid is string && data.senderUid == request.auth.uid && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 64
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    // ---------- Connection Validation Doc (Read-only) ----------
+    match /test/{docId} {
+      allow get: if isValidId(docId);
+      allow write: if false;
+    }
+
+    // ---------- Admins Registry (Read own status only, no client writes) ----------
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow write: if false;
+    }
+
+    // ---------- User VIP Profiles (PII isolated strictly to owner/admin) ----------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      // Always initialize new profiles as free/inactive; real VIP access requires server HMAC token verification
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserVipProfile(incoming(), userId)
+        && incoming().tier == 'free'
+        && incoming().status == 'inactive'
+        && incoming().planCycle == 'none'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && (isOwner(userId) || isAdmin())
+        && isValidUserVipProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          // Action 1: Sync server-verified VIP entitlement metadata (always re-verified server-side via HMAC token)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'tier', 'planCycle', 'status', 'expiresAt', 'autoRenew', 'signedToken', 'updatedAt'
+          ]) ||
+          // Action 2: Personalize player/studio preferences & listening stats
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'customThemeId', 'customAppIcon', 'playerBgPreset',
+            'crossfadeSec', 'gapless', 'karaokeEnabled', 'customCategories',
+            'favArtists', 'eqPresetName', 'eqBandsCount', 'eqGains20',
+            'totalListeningMinutes', 'totalTracksPlayed', 'updatedAt'
+          ])
+        );
+
+      allow delete: if false;
+
+      // Owner-isolated immutable payment history
+      match /payments/{paymentId} {
+        allow get: if isValidId(userId) && isValidId(paymentId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(paymentId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidPaymentRecord(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Owner-isolated private / custom / AI playlists
+      match /playlists/{playlistId} {
+        allow get: if isValidId(userId) && isValidId(playlistId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(playlistId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidVipPlaylist(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(playlistId)
+          && isVerifiedUser()
+          && (isOwner(userId) || isAdmin())
+          && isValidVipPlaylist(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'isPrivate', 'moodTag', 'tracks', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(playlistId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      }
+
+      // Owner-isolated priority VIP support tickets
+      match /supportTickets/{ticketId} {
+        allow get: if isValidId(userId) && isValidId(ticketId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && resource.data.ownerId == userId;
+        allow create: if isValidId(userId)
+          && isValidId(ticketId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && isValidSupportTicket(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(ticketId)
+          && isAdmin()
+          && isValidSupportTicket(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    // ---------- Shared VIP Listening Rooms ----------
+    match /listeningRooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.status == 'live';
+
+      allow create: if isValidId(roomId)
+        && isVerifiedUser()
+        && isValidListeningRoom(incoming())
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'live'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(roomId)
+        && isVerifiedUser()
+        && isValidListeningRoom(incoming())
+        && existing().status != 'closed'
+        && incoming().hostUid == existing().hostUid
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().hostUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'currentTrackTitle', 'currentTrackArtist', 'currentTrackArtwork',
+            'currentTrackUrl', 'isPlaying', 'positionSec', 'status', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isValidId(roomId) && isVerifiedUser() && (existing().hostUid == request.auth.uid || isAdmin());
+
+      match /messages/{messageId} {
+        allow get: if isValidId(roomId) && isValidId(messageId) && isSignedIn();
+        allow list: if isValidId(roomId) && isSignedIn() && resource.data.roomId == roomId;
+        allow create: if isValidId(roomId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/listeningRooms/$(roomId))
+          && get(/databases/$(database)/documents/listeningRooms/$(roomId)).data.status == 'live'
+          && isValidRoomMessage(incoming(), roomId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
