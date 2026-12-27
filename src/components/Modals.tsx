@@ -580,6 +580,37 @@ export const CreatorModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>
+        <div
+          className="w-full pt-3 mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px]"
+          style={{ borderTop: '1px solid var(--vs-border)', color: 'var(--vs-muted)' }}
+        >
+          <a
+            href="/privacy-policy.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:underline"
+          >
+            Privacy Policy
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/terms.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:underline"
+          >
+            Terms
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/delete-account.html"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:underline"
+          >
+            Delete Account
+          </a>
+        </div>
       </div>
     </ModalShell>
   );

@@ -101,18 +101,21 @@ jobs:
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
-            if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
-              sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$MANIFEST"
-            fi
+            # Enforce HTTPS-only network traffic for Google Play Store security compliance
+            sed -i 's/ android:usesCleartextTraffic="true"//g' "$MANIFEST"
             for PERM in \
               "android.permission.WAKE_LOCK" \
               "android.permission.FOREGROUND_SERVICE" \
               "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" \
-              "android.permission.POST_NOTIFICATIONS"; do
+              "android.permission.POST_NOTIFICATIONS" \
+              "android.permission.RECORD_AUDIO"; do
               if ! grep -q "$PERM" "$MANIFEST"; then
                 sed -i "s|</manifest>|    <uses-permission android:name=\"$PERM\" />\n</manifest>|" "$MANIFEST"
               fi
             done
+            if ! grep -q "android.hardware.microphone" "$MANIFEST"; then
+              sed -i 's|</manifest>|    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n</manifest>|' "$MANIFEST"
+            fi
           fi
 
           # Request POST_NOTIFICATIONS + fix status bar / camera cutout / Dynamic Island overlap across Android 10-16
@@ -249,20 +252,115 @@ jobs:
             console.log("Patched MediaSessionService.java for Dynamic Island / Live Alerts!");
           '
 
-      - name: Build Debug APK
+      - name: Set app version (2.5.0 / 250) and check release signing secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          APP_GRADLE="android/app/build.gradle"
+          if [ -f "$APP_GRADLE" ]; then
+            node -e '
+              const fs = require("fs");
+              const p = "android/app/build.gradle";
+              let g = fs.readFileSync(p, "utf8");
+              g = g.replace(/versionCode\s+\d+/, "versionCode 250");
+              g = g.replace(/versionName\s+"[^"]*"/, "versionName \"2.5.0\"");
+              fs.writeFileSync(p, g);
+            '
+          fi
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "has_signing=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets detected — will build signed AAB (Play Store) and APK (APKPure)."
+          else
+            echo "has_signing=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets missing (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). Building unsigned debug APK instead. See STORE_LISTING.md to enable signed Play Store AAB & APKPure APK."
+          fi
+
+      - name: Configure release signing & build signed AAB + APK
+        if: steps.signing.outputs.has_signing == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          VS_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          VS_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          VS_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/vs-music-release.jks
+          chmod 600 android/app/vs-music-release.jks
+
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            const signingBlock = `
+                signingConfigs {
+                    release {
+                        storeFile file("vs-music-release.jks")
+                        storePassword System.getenv("VS_STORE_PASSWORD")
+                        keyAlias System.getenv("VS_KEY_ALIAS")
+                        keyPassword System.getenv("VS_KEY_PASSWORD")
+                    }
+                }
+            `;
+            if (!g.includes("signingConfigs")) {
+              g = g.replace(/android\s*\{/, "android {\n" + signingBlock);
+            }
+            g = g.replace(
+              /(buildTypes\s*\{[\s\S]*?release\s*\{)/,
+              "$1\n            signingConfig signingConfigs.release"
+            );
+            fs.writeFileSync(p, g);
+          '
+
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease bundleRelease --no-daemon
+          cd ..
+          cp android/app/build/outputs/apk/release/app-release.apk Vs-Music-release.apk
+          cp android/app/build/outputs/bundle/release/app-release.aab Vs-Music-release.aab
+          ls -lh Vs-Music-release.apk Vs-Music-release.aab
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f android/app/vs-music-release.jks
+
+      - name: Upload Play Store AAB
+        if: steps.signing.outputs.has_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vs-Music-PlayStore-AAB
+          path: Vs-Music-release.aab
+          retention-days: 30
+
+      - name: Upload APKPure Signed APK
+        if: steps.signing.outputs.has_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vs-Music-APKPure-APK
+          path: Vs-Music-release.apk
+          retention-days: 30
+
+      - name: Build Debug APK (fallback when signing secrets are not set)
+        if: steps.signing.outputs.has_signing != 'true'
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Prepare APK artifact
+      - name: Prepare Debug APK artifact
+        if: steps.signing.outputs.has_signing != 'true'
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk Vs-Music.apk
           ls -lh Vs-Music.apk
 
-      - name: Upload Vs Music APK
+      - name: Upload Vs Music Debug APK
+        if: steps.signing.outputs.has_signing != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Vs-Music-APK
           path: Vs-Music.apk
           retention-days: 30
+
