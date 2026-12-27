@@ -36,11 +36,26 @@ jobs:
             yes | "$CMDLINE_BIN/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
-      - name: Build web app
-        run: npm run build
+      - name: Install dependencies
+        run: |
+          if [ -f "bun.lock" ]; then
+            bun install --frozen-lockfile || bun install
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Verify config & build web app
+        run: |
+          if [ ! -f "firebase-applet-config.json" ]; then
+            echo "::error::firebase-applet-config.json is missing from the repository root! Make sure it is pushed to GitHub."
+            exit 1
+          fi
+          npm run build
 
       - name: Install Capacitor CLI & Android platform
         run: |

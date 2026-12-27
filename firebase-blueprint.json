@@ -115,9 +115,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "senderUid", "senderName", "text", "createdAt"]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Admin-published release metadata triggering live update popups for all users.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "string" },
+        "buildNumber": { "type": "number" },
+        "title": { "type": "string" },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "apkUrl": { "type": "string" },
+        "webReload": { "type": "boolean" },
+        "forceUpdate": { "type": "boolean" },
+        "publishedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version", "buildNumber", "title", "notes", "updatedAt"]
     }
   },
   "firestore": {
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "Public read-only release broadcast doc (docId: release), strictly admin-writeable."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserVipProfile" },
       "description": "Owner-isolated VIP profile, entitlement token, and cross-device preferences."

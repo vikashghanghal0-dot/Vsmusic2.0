@@ -149,10 +149,40 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAppRelease(data) {
+      return data.keys().hasAll(['version', 'buildNumber', 'title', 'notes', 'updatedAt'])
+        && data.keys().hasOnly([
+          'version', 'buildNumber', 'title', 'notes', 'apkUrl',
+          'webReload', 'forceUpdate', 'publishedBy', 'updatedAt'
+        ])
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 24
+        && data.buildNumber is number && data.buildNumber >= 1 && data.buildNumber <= 1000000
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.notes is list && data.notes.size() <= 10
+        && (data.notes.size() == 0 || data.notes[0] is string)
+        && (!('apkUrl' in data) || (data.apkUrl is string && data.apkUrl.size() <= 500 && (data.apkUrl == '' || data.apkUrl.matches('^https://.*'))))
+        && (!('webReload' in data) || data.webReload is bool)
+        && (!('forceUpdate' in data) || data.forceUpdate is bool)
+        && (!('publishedBy' in data) || (data.publishedBy is string && data.publishedBy.size() <= 120))
+        && data.updatedAt is timestamp;
+    }
+
     // ---------- Connection Validation Doc (Read-only) ----------
     match /test/{docId} {
       allow get: if isValidId(docId);
       allow write: if false;
+    }
+
+    // ---------- Public App Release Config (Read-only for users, Admin-only write) ----------
+    match /appConfig/{docId} {
+      allow get: if isValidId(docId) && docId == 'release';
+      allow list: if false;
+      allow create, update: if isValidId(docId)
+        && docId == 'release'
+        && isAdmin()
+        && isValidAppRelease(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     // ---------- Admins Registry (Read own status only, no client writes) ----------

@@ -145,6 +145,16 @@ export function VipDashboard(props: VipDashboardProps) {
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
+                {user?.emailVerified && user?.email?.toLowerCase() === 'vikashghanghal0@gmail.com' && (
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new Event('vs-open-release-publisher'))}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Push Update</span>
+                  </button>
+                )}
                 {user ? (
                   <button
                     type="button"
