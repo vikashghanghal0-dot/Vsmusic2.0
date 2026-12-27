@@ -155,7 +155,8 @@ function mapItunesResults(items: unknown[]): Track[] {
 export async function searchTracks(
   query: string,
   apiSources: ApiSource[],
-  quality: AudioQuality = '320'
+  quality: AudioQuality = '320',
+  page = 1
 ): Promise<Track[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
@@ -165,9 +166,24 @@ export async function searchTracks(
     .filter((s) => s.kind === 'music' && s.enabled)
     .sort((a, b) => (b.isPrimary ? 1 : 0) - (a.isPrimary ? 1 : 0));
 
+  const collected: Track[] = [];
+
   for (const src of musicSources) {
     try {
-      const url = src.urlTemplate.replace('{q}', encoded);
+      let url = src.urlTemplate.replace('{q}', encoded);
+      // Append pagination for JioSaavn so users can load hundreds of songs per search!
+      if (src.id === 'jiosaavn-primary' || url.includes('jiosaavn')) {
+        if (!url.includes('page=')) {
+          url += `${url.includes('?') ? '&' : '?'}page=${page}`;
+        }
+        if (url.includes('limit=20')) {
+          url = url.replace('limit=20', 'limit=40');
+        }
+      } else if (page > 1) {
+        // Audius/iTunes fallback endpoints are only queried on page 1
+        continue;
+      }
+
       const res = await fetchWithTimeout(url, 8500);
       if (!res.ok) continue;
       const json = await res.json();
@@ -175,23 +191,34 @@ export async function searchTracks(
       // JioSaavn schema
       if (json?.data?.results && Array.isArray(json.data.results)) {
         const mapped = mapJioSaavnResults(json.data.results, quality);
-        if (mapped.length) return deduplicateTracks(mapped);
+        collected.push(...mapped);
+        // Stop early only when primary returns a rich set of matches
+        if (collected.length >= 16) return deduplicateTracks(collected);
+        continue;
       }
       // Audius schema
       if (Array.isArray(json?.data) && json.data.some((d: Record<string, unknown>) => d && 'track_id' in d)) {
         const mapped = mapAudiusResults(json.data);
-        if (mapped.length) return deduplicateTracks(mapped);
+        collected.push(...mapped);
+        if (collected.length >= 16) return deduplicateTracks(collected);
+        continue;
       }
       // iTunes schema
       if (Array.isArray(json?.results)) {
         const mapped = mapItunesResults(json.results);
-        if (mapped.length) return deduplicateTracks(mapped);
+        collected.push(...mapped);
+        if (collected.length >= 16) return deduplicateTracks(collected);
+        continue;
       }
       // Generic custom API returning array of results
       const genericArr = Array.isArray(json) ? json : json?.songs || json?.tracks || json?.data;
       if (Array.isArray(genericArr)) {
         const saavnLike = mapJioSaavnResults(genericArr, quality);
-        if (saavnLike.length) return deduplicateTracks(saavnLike);
+        if (saavnLike.length) {
+          collected.push(...saavnLike);
+          if (collected.length >= 16) return deduplicateTracks(collected);
+          continue;
+        }
         const mappedCustom: Track[] = genericArr
           .filter((item: Record<string, unknown>) => item && (item.url || item.streamUrl || item.audio))
           .map((item: Record<string, unknown>, idx: number) => ({
@@ -203,24 +230,26 @@ export async function searchTracks(
             streamUrl: String(item.streamUrl || item.url || item.audio || ''),
             source: 'custom',
           }));
-        if (mappedCustom.length) return deduplicateTracks(mappedCustom);
+        collected.push(...mappedCustom);
+        if (collected.length >= 16) return deduplicateTracks(collected);
       }
     } catch {
       // Try next configured API source
     }
   }
-  return [];
+  return deduplicateTracks(collected);
 }
 
 export async function loadMixedFeed(
   apiSources: ApiSource[],
   quality: AudioQuality = '320'
 ): Promise<Track[]> {
-  const picks = MIXED_FEED_QUERIES.slice(0, 3);
+  // Fetch 6 diverse regional + global categories so the home feed feels huge & fresh
+  const picks = MIXED_FEED_QUERIES.slice(0, 6);
   const batches = await Promise.all(
-    picks.map((q) => searchTracks(q, apiSources, quality).catch(() => []))
+    picks.map((q) => searchTracks(q, apiSources, quality, 1).catch(() => []))
   );
-  // Interleave results across queries for variety
+  // Interleave results across categories for rich variety
   const interleaved: Track[] = [];
   const maxLen = Math.max(...batches.map((b) => b.length), 0);
   for (let i = 0; i < maxLen; i++) {

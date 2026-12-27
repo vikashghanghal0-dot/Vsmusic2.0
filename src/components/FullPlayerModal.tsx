@@ -14,6 +14,8 @@ import {
   Radio,
   Repeat,
   Repeat1,
+  RotateCcw,
+  RotateCw,
   Share2,
   Shuffle,
   SkipBack,
@@ -119,10 +121,12 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<'artwork' | 'vinyl' | 'lyrics'>('artwork');
   const [noteDraft, setNoteDraft] = useState(songNote);
+  const [dragTime, setDragTime] = useState<number | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setNoteDraft(songNote);
+    setDragTime(null);
   }, [songNote, track?.id]);
 
   const adjustedTime = currentTime + lyricsOffset;
@@ -150,6 +154,19 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen || !track) return null;
+
+  const displayTime = dragTime !== null ? dragTime : currentTime;
+  const maxDur = duration > 0 ? duration : 100;
+  const progressPct = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
+
+  const fxBadge =
+    spatialMode === '8d'
+      ? '8D 360°'
+      : spatialMode === '4d'
+      ? '4D Hall'
+      : slowedMode
+      ? 'Slowed + Reverb'
+      : 'HD 320k';
 
   const abLabel =
     abLoop.a !== null && abLoop.b !== null
@@ -323,30 +340,77 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
             >
               {track.title}
             </h2>
-            <p className="text-sm sm:text-base mt-1" style={{ color: 'var(--vs-text-secondary)' }}>
-              {track.artist}
-              {track.album ? ` · ${track.album}` : ''}
-              {track.year ? ` · ${track.year}` : ''}
-            </p>
+            <div className="flex items-center justify-between gap-2 mt-1">
+              <p className="text-sm sm:text-base truncate" style={{ color: 'var(--vs-text-secondary)' }}>
+                {track.artist}
+                {track.album ? ` · ${track.album}` : ''}
+                {track.year ? ` · ${track.year}` : ''}
+              </p>
+              <button
+                type="button"
+                onClick={onOpenEQ}
+                className="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide transition-opacity hover:opacity-85"
+                style={{
+                  backgroundColor: 'var(--vs-accent-soft)',
+                  color: 'var(--vs-accent)',
+                  border: '1px solid var(--vs-accent)',
+                }}
+              >
+                {fxBadge}
+              </button>
+            </div>
           </div>
 
-          {/* Seekbar */}
-          <div className="space-y-1.5">
-            <input
-              type="range"
-              min={0}
-              max={duration > 0 ? duration : 100}
-              step={0.5}
-              value={Math.min(currentTime, duration > 0 ? duration : 100)}
-              onChange={(e) => onSeek(Number(e.target.value))}
-              className="vs-slider w-full"
-              aria-label="Seek track"
-            />
+          {/* Smooth Drag-to-Seek Bar (commits on release so Android never stalls/stops!) */}
+          <div className="space-y-1.5 relative">
+            <div className="relative h-6 flex items-center">
+              <div
+                className="absolute left-0 right-0 h-1.5 rounded-full overflow-hidden pointer-events-none"
+                style={{ backgroundColor: 'var(--vs-border-strong)' }}
+              >
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${progressPct}%`,
+                    background: 'linear-gradient(90deg, var(--vs-accent), var(--vs-accent-2))',
+                  }}
+                />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={maxDur}
+                step={0.5}
+                value={Math.min(displayTime, maxDur)}
+                onPointerDown={() => setDragTime(currentTime)}
+                onChange={(e) => setDragTime(Number(e.target.value))}
+                onPointerUp={(e) => {
+                  const target = Number((e.target as HTMLInputElement).value);
+                  setDragTime(null);
+                  onSeek(target);
+                }}
+                onPointerCancel={() => setDragTime(null)}
+                onKeyUp={(e) => {
+                  const target = Number((e.target as HTMLInputElement).value);
+                  setDragTime(null);
+                  onSeek(target);
+                }}
+                className="vs-slider w-full relative z-10 opacity-90"
+                aria-label="Seek track"
+              />
+            </div>
             <div
               className="flex justify-between text-xs font-mono-tabular"
               style={{ color: 'var(--vs-muted)' }}
             >
-              <span>{formatTime(currentTime)}</span>
+              <span style={{ color: dragTime !== null ? 'var(--vs-accent)' : undefined }}>
+                {formatTime(displayTime)}
+              </span>
+              {dragTime !== null && (
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--vs-accent-2)' }}>
+                  Release to jump
+                </span>
+              )}
               <span>{formatTime(duration)}</span>
             </div>
           </div>
@@ -373,6 +437,17 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => onSeek(Math.max(0, currentTime - 10))}
+              className="min-w-[40px] min-h-[40px] flex flex-col items-center justify-center rounded-full vs-surface vs-surface-hover"
+              style={{ color: 'var(--vs-text-secondary)' }}
+              aria-label="Back 10 seconds"
+              title="Back 10s"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span className="text-[9px] font-bold leading-none mt-0.5">10</span>
+            </button>
+            <button
+              type="button"
               onClick={onTogglePlay}
               className="w-16 h-16 rounded-full flex items-center justify-center shadow-lg transition-transform hover:scale-105 active:scale-95"
               style={{ backgroundColor: 'var(--vs-accent)', color: 'var(--vs-accent-ink)' }}
@@ -385,6 +460,17 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
               ) : (
                 <Play className="w-7 h-7 fill-current ml-0.5" />
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSeek(Math.min(duration > 0.5 ? duration - 0.5 : duration, currentTime + 10))}
+              className="min-w-[40px] min-h-[40px] flex flex-col items-center justify-center rounded-full vs-surface vs-surface-hover"
+              style={{ color: 'var(--vs-text-secondary)' }}
+              aria-label="Forward 10 seconds"
+              title="Forward 10s"
+            >
+              <RotateCw className="w-4 h-4" />
+              <span className="text-[9px] font-bold leading-none mt-0.5">10</span>
             </button>
             <button
               type="button"
@@ -483,7 +569,7 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
                 backgroundColor: slowedMode ? 'var(--vs-accent)' : undefined,
               }}
             >
-              Slowed 0.85×
+              Slowed + Reverb
             </button>
             <button
               type="button"

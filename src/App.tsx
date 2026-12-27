@@ -9,6 +9,7 @@ import {
   Flame,
   FolderPlus,
   HardDrive,
+  Headphones,
   Heart,
   Library,
   ListMusic,
@@ -18,13 +19,16 @@ import {
   Palette,
   Pin,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Server,
   Shuffle,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Video,
+  Volume2,
   Wind,
   X,
 } from 'lucide-react';
@@ -50,6 +54,7 @@ import { QueueLyricsDrawer } from './components/QueueLyricsDrawer';
 import { VideosView } from './components/VideosView';
 import {
   ASSETS,
+  BROWSE_HUBS,
   CREATOR_INFO,
   DEFAULT_API_SOURCES,
   LANGUAGE_SHELVES,
@@ -59,6 +64,7 @@ import {
 } from './constants';
 import { audioEngine } from './services/audioEngine';
 import {
+  deduplicateTracks,
   fetchLyrics,
   formatTime,
   loadMixedFeed,
@@ -226,6 +232,10 @@ export default function App() {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [feedTitle, setFeedTitle] = useState('Trending Now');
   const [feedLoading, setFeedLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [activeQuery, setActiveQuery] = useState('Latest Bollywood Hits 2025');
+  const [feedPage, setFeedPage] = useState(1);
+  const [hasMoreTracks, setHasMoreTracks] = useState(true);
   const [activeLang, setActiveLang] = useState<LanguageId>('all');
   const [searchInput, setSearchInput] = useState('');
   const [showSuggest, setShowSuggest] = useState(false);
@@ -295,6 +305,9 @@ export default function App() {
     setFeedLoading(true);
     setActiveLang('all');
     setFeedTitle('Trending Now');
+    setActiveQuery('Latest Bollywood Hits 2025');
+    setFeedPage(1);
+    setHasMoreTracks(true);
     const results = await loadMixedFeed(apiSources, quality);
     setTracks(results);
     setFeedLoading(false);
@@ -316,14 +329,40 @@ export default function App() {
       setActiveTab('music');
       setShowSuggest(false);
       setFeedLoading(true);
+      setActiveQuery(q);
+      setFeedPage(1);
+      setHasMoreTracks(true);
       setFeedTitle(label || `Results for “${q}”`);
       setSearchHistory((prev) => [q, ...prev.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8));
-      const results = await searchTracks(q, apiSources, quality);
+      const results = await searchTracks(q, apiSources, quality, 1);
       setTracks(results);
+      setHasMoreTracks(results.length >= 12);
       setFeedLoading(false);
     },
     [apiSources, quality, refreshMixedFeed]
   );
+
+  // Load next page (+40 more songs from JioSaavn)
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMore || !activeQuery) return;
+    const nextPage = feedPage + 1;
+    setLoadingMore(true);
+    const more = await searchTracks(activeQuery, apiSources, quality, nextPage);
+    if (more.length === 0) {
+      setHasMoreTracks(false);
+      notify('No more tracks found for this search.');
+    } else {
+      setTracks((prev) => {
+        const merged = deduplicateTracks([...prev, ...more]);
+        if (merged.length === prev.length) {
+          setHasMoreTracks(false);
+        }
+        return merged;
+      });
+      setFeedPage(nextPage);
+    }
+    setLoadingMore(false);
+  }, [activeQuery, apiSources, feedPage, loadingMore, notify, quality]);
 
   const selectLanguageShelf = (langId: LanguageId) => {
     setActiveLang(langId);
@@ -336,9 +375,13 @@ export default function App() {
     if (shelf) {
       setSearchInput('');
       setFeedLoading(true);
+      setActiveQuery(shelf.query);
+      setFeedPage(1);
+      setHasMoreTracks(true);
       setFeedTitle(`${shelf.label} Hits`);
-      searchTracks(shelf.query, apiSources, quality).then((res) => {
+      searchTracks(shelf.query, apiSources, quality, 1).then((res) => {
         setTracks(res);
+        setHasMoreTracks(res.length >= 12);
         setFeedLoading(false);
       });
     }
@@ -378,6 +421,7 @@ export default function App() {
       // Ensure Web Audio studio graph is attached and resumed inside user gesture
       audioEngine.attachElement(audio);
       audioEngine.setEQGains(eqGains);
+      audioEngine.setSlowedReverb(slowedMode);
       audioEngine.setSpatialMode(spatialMode);
 
       try {
@@ -502,6 +546,45 @@ export default function App() {
     playTrackNow(target, offlineMatch?.blob);
   }, [currentIndex, offlineRecords, playTrackNow, queue]);
 
+  // Safe, crash-free seek handler (prevents Android decoder stalls & keeps song playing!)
+  const wasPlayingBeforeSeekRef = useRef(false);
+  const seekRetryUsedRef = useRef(false);
+
+  const handleSeek = useCallback(
+    (rawTime: number) => {
+      const audio = audioRef.current;
+      if (!audio || !currentTrack) return;
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : duration;
+      const maxTime = dur > 0.6 ? dur - 0.5 : Math.max(0, dur);
+      const safeTime = Math.max(0, Math.min(maxTime > 0 ? maxTime : rawTime, rawTime));
+
+      wasPlayingBeforeSeekRef.current = isPlaying || !audio.paused;
+      audioEngine.ensureContext();
+      setCurrentTime(safeTime);
+      setIsAudioLoading(true);
+
+      const applySeek = () => {
+        try {
+          audio.currentTime = safeTime;
+        } catch {
+          setIsAudioLoading(false);
+        }
+        if (dur > 0) {
+          const rate = slowedMode ? 0.85 : playbackRate;
+          updateMediaPositionState(dur, safeTime, rate);
+          lastMediaPosRef.current = { time: safeTime, wall: Date.now(), trackId: currentTrack.id };
+        }
+      };
+
+      if (audio.readyState >= 1) {
+        applySeek();
+      } else {
+        audio.addEventListener('loadedmetadata', applySeek, { once: true });
+      }
+    },
+    [currentTrack, duration, isPlaying, playbackRate, slowedMode]
+  );
+
   // Wire audio element events
   useEffect(() => {
     const audio = audioRef.current;
@@ -523,8 +606,26 @@ export default function App() {
       }
     };
     const onLoaded = () => {
+      seekRetryUsedRef.current = false;
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDuration(audio.duration);
+      }
+    };
+    const onWaiting = () => {
+      if (!audio.paused) setIsAudioLoading(true);
+    };
+    const onCanPlay = () => setIsAudioLoading(false);
+    const onPlaying = () => {
+      setIsAudioLoading(false);
+      setIsPlaying(true);
+      audioEngine.ensureContext();
+    };
+    const onSeeked = () => {
+      setIsAudioLoading(false);
+      setCurrentTime(audio.currentTime);
+      if (wasPlayingBeforeSeekRef.current && audio.paused) {
+        audioEngine.ensureContext();
+        audio.play().then(() => setIsPlaying(true)).catch(() => {});
       }
     };
     const onEnded = () => handleNext();
@@ -532,6 +633,24 @@ export default function App() {
     const onPause = () => setIsPlaying(false);
     const onError = () => {
       setIsAudioLoading(false);
+      // Retry current track once at the saved position before skipping (recovers transient seek glitches!)
+      if (currentTrack && !currentTrack.isOffline && !seekRetryUsedRef.current && audio.src) {
+        seekRetryUsedRef.current = true;
+        const resumeAt = Math.max(0, audio.currentTime || currentTime || 0);
+        audio.load();
+        const resumeAfterLoad = () => {
+          if (resumeAt > 0.5 && Number.isFinite(audio.duration) && resumeAt < audio.duration - 1) {
+            try {
+              audio.currentTime = resumeAt;
+            } catch {
+              // ignore
+            }
+          }
+          audio.play().then(() => setIsPlaying(true)).catch(() => {});
+        };
+        audio.addEventListener('canplay', resumeAfterLoad, { once: true });
+        return;
+      }
       if (currentTrack && !currentTrack.isOffline && queue.length > 1) {
         notify('Stream unavailable — skipping to next track.');
         window.setTimeout(() => handleNext(), 600);
@@ -540,6 +659,10 @@ export default function App() {
 
     audio.addEventListener('timeupdate', onTime);
     audio.addEventListener('loadedmetadata', onLoaded);
+    audio.addEventListener('waiting', onWaiting);
+    audio.addEventListener('canplay', onCanPlay);
+    audio.addEventListener('playing', onPlaying);
+    audio.addEventListener('seeked', onSeeked);
     audio.addEventListener('ended', onEnded);
     audio.addEventListener('play', onPlay);
     audio.addEventListener('pause', onPause);
@@ -548,12 +671,16 @@ export default function App() {
     return () => {
       audio.removeEventListener('timeupdate', onTime);
       audio.removeEventListener('loadedmetadata', onLoaded);
+      audio.removeEventListener('waiting', onWaiting);
+      audio.removeEventListener('canplay', onCanPlay);
+      audio.removeEventListener('playing', onPlaying);
+      audio.removeEventListener('seeked', onSeeked);
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('error', onError);
     };
-  }, [abLoop, currentTrack, fullPlayerOpen, handleNext, notify, queue.length, rightPanelOpen]);
+  }, [abLoop, currentTime, currentTrack, fullPlayerOpen, handleNext, notify, queue.length, rightPanelOpen]);
 
   // Sync notification bar playback state only when track or play/pause changes
   const lastMediaPosRef = useRef<{ time: number; wall: number; trackId: string | null }>({
@@ -602,6 +729,7 @@ export default function App() {
     if (audioRef.current) {
       audioRef.current.playbackRate = slowedMode ? 0.85 : playbackRate;
     }
+    audioEngine.setSlowedReverb(slowedMode);
   }, [playbackRate, slowedMode]);
 
   // Sleep timer tick
@@ -652,6 +780,7 @@ export default function App() {
   const mediaHandlersRef = useRef({
     onNext: handleNext,
     onPrev: handlePrev,
+    onSeek: handleSeek,
     duration: duration,
     rate: slowedMode ? 0.85 : playbackRate,
   });
@@ -660,10 +789,11 @@ export default function App() {
     mediaHandlersRef.current = {
       onNext: handleNext,
       onPrev: handlePrev,
+      onSeek: handleSeek,
       duration,
       rate: slowedMode ? 0.85 : playbackRate,
     };
-  }, [handleNext, handlePrev, duration, slowedMode, playbackRate]);
+  }, [handleNext, handlePrev, handleSeek, duration, slowedMode, playbackRate]);
 
   useEffect(() => {
     registerMediaActionHandlers({
@@ -687,19 +817,7 @@ export default function App() {
         setIsPlaying(false);
         updateMediaPlaybackState('none');
       },
-      onSeekTo: (time) => {
-        if (audioRef.current) audioRef.current.currentTime = time;
-        setCurrentTime(time);
-        const { duration: dur, rate } = mediaHandlersRef.current;
-        if (dur > 0) {
-          updateMediaPositionState(dur, time, rate);
-          lastMediaPosRef.current = {
-            time,
-            wall: Date.now(),
-            trackId: lastMediaPosRef.current.trackId,
-          };
-        }
-      },
+      onSeekTo: (time) => mediaHandlersRef.current.onSeek(time),
     });
   }, []);
 
@@ -868,11 +986,11 @@ export default function App() {
       <div className="vs-ambient-canvas" aria-hidden="true" />
       <OfflineIndicator />
 
-      {/* Hidden Master Audio Element */}
+      {/* Hidden Master Audio Element (preload=auto for stutter-free Android playback & instant seeking) */}
       <audio
         ref={audioRef}
         crossOrigin="anonymous"
-        preload="metadata"
+        preload="auto"
         playsInline
         className="hidden"
       />
@@ -1483,6 +1601,190 @@ export default function App() {
                 </div>
               </section>
 
+              {/* Interactive Sound Deck (One-Tap Studio Audio Presets + Full HD Quality Lock) */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold tracking-tight flex items-center gap-2" style={{ color: 'var(--vs-text)' }}>
+                    <Sparkles className="w-4 h-4" style={{ color: 'var(--vs-accent)' }} />
+                    Sound Deck
+                  </h2>
+                  <div className="flex items-center gap-1 p-0.5 rounded-lg vs-surface">
+                    {(['96', '160', '320'] as AudioQuality[]).map((q) => {
+                      const active = quality === q;
+                      return (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => {
+                            setQuality(q);
+                            notify(q === '320' ? 'Full HD 320 kbps enabled!' : `Audio quality set to ${q} kbps.`);
+                            if (currentTrack && !currentTrack.isOffline && audioRef.current) {
+                              const nextUrl = currentTrack.streamUrls?.[q];
+                              if (nextUrl && audioRef.current.src !== nextUrl) {
+                                const at = audioRef.current.currentTime;
+                                audioRef.current.src = nextUrl;
+                                audioRef.current.addEventListener(
+                                  'loadedmetadata',
+                                  () => {
+                                    try {
+                                      if (audioRef.current) {
+                                        audioRef.current.currentTime = Math.min(at, Math.max(0, audioRef.current.duration - 0.5));
+                                        audioRef.current.play().catch(() => {});
+                                      }
+                                    } catch {
+                                      // ignore
+                                    }
+                                  },
+                                  { once: true }
+                                );
+                              }
+                            }
+                          }}
+                          className="px-2 py-1 rounded-md text-[10.5px] font-bold font-mono-tabular transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--vs-accent)' : 'transparent',
+                            color: active ? 'var(--vs-accent-ink)' : 'var(--vs-muted)',
+                          }}
+                        >
+                          {q === '320' ? 'HD 320' : `${q}k`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                  {[
+                    {
+                      id: 'hd',
+                      label: 'Pure HD',
+                      sub: 'Clean Studio',
+                      icon: Disc3,
+                      tint: '#fbbf24',
+                      active: spatialMode === 'off' && !slowedMode && eqGains.every((g) => g === 0),
+                      apply: () => {
+                        setSpatialMode('off');
+                        setSlowedMode(false);
+                        setEqGains([0, 0, 0, 0, 0]);
+                        audioEngine.setSpatialMode('off');
+                        audioEngine.setSlowedReverb(false);
+                        audioEngine.setEQGains([0, 0, 0, 0, 0]);
+                        notify('Pure HD Studio mode — zero distortion!');
+                      },
+                    },
+                    {
+                      id: 'bass',
+                      label: 'Bass Boost',
+                      sub: 'Deep Punch',
+                      icon: Volume2,
+                      tint: '#ff4d8d',
+                      active: eqGains[0] >= 5 && spatialMode === 'off' && !slowedMode,
+                      apply: () => {
+                        setSpatialMode('off');
+                        setSlowedMode(false);
+                        setEqGains([6, 4, 0, 1, 2]);
+                        audioEngine.setSpatialMode('off');
+                        audioEngine.setSlowedReverb(false);
+                        audioEngine.setEQGains([6, 4, 0, 1, 2]);
+                        notify('Clean Bass Boost ON (anti-clip limiter active).');
+                      },
+                    },
+                    {
+                      id: '8d',
+                      label: '8D Orbit',
+                      sub: '360° Smooth',
+                      icon: Headphones,
+                      tint: '#38bdf8',
+                      active: spatialMode === '8d',
+                      apply: () => {
+                        setSpatialMode('8d');
+                        setSlowedMode(false);
+                        if (audioRef.current) audioEngine.attachElement(audioRef.current);
+                        audioEngine.setSlowedReverb(false);
+                        audioEngine.setSpatialMode('8d');
+                        notify('8D 360° Orbit ON — use headphones!');
+                      },
+                    },
+                    {
+                      id: '4d',
+                      label: '4D Hall',
+                      sub: 'Concert Depth',
+                      icon: Radio,
+                      tint: '#a78bfa',
+                      active: spatialMode === '4d',
+                      apply: () => {
+                        setSpatialMode('4d');
+                        setSlowedMode(false);
+                        if (audioRef.current) audioEngine.attachElement(audioRef.current);
+                        audioEngine.setSlowedReverb(false);
+                        audioEngine.setSpatialMode('4d');
+                        notify('4D Concert Hall ON — use headphones!');
+                      },
+                    },
+                    {
+                      id: 'slowed',
+                      label: 'Slowed+Reverb',
+                      sub: '0.85× Dreamy',
+                      icon: Moon,
+                      tint: '#34d399',
+                      active: slowedMode,
+                      apply: () => {
+                        const next = !slowedMode;
+                        setSlowedMode(next);
+                        if (audioRef.current) audioEngine.attachElement(audioRef.current);
+                        audioEngine.setSlowedReverb(next);
+                        notify(next ? 'Slowed + Reverb ON!' : 'Normal speed restored.');
+                      },
+                    },
+                    {
+                      id: 'vocal',
+                      label: 'Vocal Clear',
+                      sub: 'Crisp Lyrics',
+                      icon: Mic,
+                      tint: '#fb923c',
+                      active: eqGains[2] >= 3 && eqGains[3] >= 4 && spatialMode === 'off' && !slowedMode,
+                      apply: () => {
+                        setSpatialMode('off');
+                        setSlowedMode(false);
+                        setEqGains([-1, 1, 4, 5, 2]);
+                        audioEngine.setSpatialMode('off');
+                        audioEngine.setSlowedReverb(false);
+                        audioEngine.setEQGains([-1, 1, 4, 5, 2]);
+                        notify('Vocal Clarity ON.');
+                      },
+                    },
+                  ].map((fx) => {
+                    const Icon = fx.icon;
+                    return (
+                      <button
+                        key={fx.id}
+                        type="button"
+                        onClick={fx.apply}
+                        className="p-3 rounded-2xl vs-surface vs-surface-hover flex items-center gap-2.5 text-left transition-transform active:scale-95"
+                        style={{
+                          borderColor: fx.active ? fx.tint : undefined,
+                          backgroundColor: fx.active ? 'rgba(255, 255, 255, 0.14)' : undefined,
+                        }}
+                      >
+                        <span
+                          className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: `${fx.tint}22`, color: fx.tint }}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-xs font-bold truncate" style={{ color: 'var(--vs-text)' }}>
+                            {fx.label}
+                          </span>
+                          <span className="block text-[10.5px] truncate mt-0.5" style={{ color: 'var(--vs-muted)' }}>
+                            {fx.sub}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               {/* Frosted Stats & Offline Storage Strip + Ambient Sound Controls */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <div className="px-4 py-3 rounded-2xl vs-surface flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -1586,9 +1888,84 @@ export default function App() {
                 </section>
               )}
 
+              {/* Live Mini Synced Lyric Strip (shows when current song has synced lyrics) */}
+              {currentTrack && lyrics.synced.length > 0 && (() => {
+                const adj = currentTime + lyricsOffset;
+                let idx = -1;
+                for (let i = 0; i < lyrics.synced.length; i++) {
+                  if (lyrics.synced[i].time <= adj) idx = i;
+                  else break;
+                }
+                const liveLine = idx >= 0 ? lyrics.synced[idx]?.text : lyrics.synced[0]?.text;
+                if (!liveLine) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRightPanelTab('lyrics');
+                      setRightPanelOpen(true);
+                    }}
+                    className="w-full px-4 py-3 rounded-2xl vs-surface vs-surface-hover flex items-center gap-3 text-left transition-transform active:scale-[0.99]"
+                    style={{ borderColor: 'var(--vs-accent)' }}
+                  >
+                    <span
+                      className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+                      style={{ backgroundColor: 'var(--vs-accent-soft)', color: 'var(--vs-accent)' }}
+                    >
+                      <Mic className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--vs-accent)' }}>
+                        Live Lyrics · {currentTrack.title}
+                      </div>
+                      <div className="text-sm font-semibold truncate mt-0.5" style={{ color: 'var(--vs-text)' }}>
+                        {liveLine}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })()}
+
+              {/* Explore All Categories Shelf (Bollywood, Punjabi, Haryanvi, Bhojpuri, South, 90s Gold & more) */}
+              <section className="space-y-3">
+                <h2 className="text-base font-bold tracking-tight" style={{ color: 'var(--vs-text)' }}>
+                  Explore All Music Hubs
+                </h2>
+                <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                  {BROWSE_HUBS.map((hub) => (
+                    <button
+                      key={hub.label}
+                      type="button"
+                      onClick={() => {
+                        setSearchInput(hub.query);
+                        runSearch(hub.query, hub.label);
+                      }}
+                      className="shrink-0 w-[148px] p-3.5 rounded-2xl vs-surface vs-surface-hover text-left transition-transform active:scale-95"
+                      style={{
+                        borderColor: feedTitle === hub.label ? hub.tint : undefined,
+                        background: `linear-gradient(145deg, ${hub.tint}26 0%, rgba(255,255,255,0.05) 100%)`,
+                      }}
+                    >
+                      <span
+                        className="text-[10px] font-bold uppercase tracking-wider"
+                        style={{ color: hub.tint }}
+                      >
+                        {hub.tag}
+                      </span>
+                      <span
+                        className="block text-[13px] font-bold leading-snug mt-1"
+                        style={{ color: 'var(--vs-text)' }}
+                      >
+                        {hub.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
               {/* Primary Tracks Feed */}
               <section className="space-y-4">
-                <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div>
                     <h2 className="text-xl font-bold tracking-tight" style={{ color: 'var(--vs-text)' }}>
                       {feedTitle}
@@ -1603,6 +1980,24 @@ export default function App() {
                         <Moon className="w-3.5 h-3.5" />
                         {sleepMinutesLeft}m
                       </span>
+                    )}
+                    {tracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const name = `${feedTitle.replace(/[“”"]/g, '').slice(0, 22)} Mix`;
+                          setPlaylists((prev) => ({
+                            ...prev,
+                            [name]: tracks.slice(0, 50),
+                          }));
+                          notify(`Saved “${name}” (${Math.min(50, tracks.length)} songs)!`);
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 vs-surface vs-surface-hover whitespace-nowrap"
+                        style={{ color: 'var(--vs-accent)' }}
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        Save Mix
+                      </button>
                     )}
                     <button
                       type="button"
@@ -1718,6 +2113,22 @@ export default function App() {
                         </div>
                       );
                     })}
+                  </div>
+                )}
+
+                {/* Load More Songs Button (Pagination for unlimited catalog access!) */}
+                {!feedLoading && tracks.length > 0 && hasMoreTracks && (
+                  <div className="pt-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleLoadMore}
+                      disabled={loadingMore}
+                      className="px-6 py-2.5 rounded-full text-xs font-bold flex items-center gap-2 vs-glass-btn hover:opacity-90 disabled:opacity-60"
+                      style={{ color: 'var(--vs-text)' }}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingMore ? 'animate-spin' : ''}`} />
+                      {loadingMore ? 'Loading more songs...' : 'Load More Songs (+40)'}
+                    </button>
                   </div>
                 )}
               </section>
@@ -1844,10 +2255,7 @@ export default function App() {
         onTogglePlay={togglePlay}
         onNext={handleNext}
         onPrev={handlePrev}
-        onSeek={(time) => {
-          if (audioRef.current) audioRef.current.currentTime = time;
-          setCurrentTime(time);
-        }}
+        onSeek={handleSeek}
         onVolumeChange={(v) => {
           setVolume(v);
           if (v > 0 && isMuted) setIsMuted(false);
@@ -1880,10 +2288,7 @@ export default function App() {
         lyricsLoading={lyricsLoading}
         lyricsOffset={lyricsOffset}
         onChangeLyricsOffset={(d) => setLyricsOffset((o) => Math.round((o + d) * 10) / 10)}
-        onSeek={(time) => {
-          if (audioRef.current) audioRef.current.currentTime = time;
-          setCurrentTime(time);
-        }}
+        onSeek={handleSeek}
         onPlayIndex={(idx) => playFromList(queue, idx)}
         onMoveItem={(from, to) => {
           if (to < 0 || to >= queue.length) return;
@@ -1937,10 +2342,7 @@ export default function App() {
         onTogglePlay={togglePlay}
         onNext={handleNext}
         onPrev={handlePrev}
-        onSeek={(time) => {
-          if (audioRef.current) audioRef.current.currentTime = time;
-          setCurrentTime(time);
-        }}
+        onSeek={handleSeek}
         onToggleShuffle={() => setShuffle((s) => !s)}
         onCycleRepeat={() =>
           setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))

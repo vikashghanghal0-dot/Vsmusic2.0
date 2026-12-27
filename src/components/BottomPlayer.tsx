@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Car,
   Heart,
@@ -72,9 +72,12 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
   onOpenEQ,
   onOpenCarMode,
 }) => {
+  const [dragTime, setDragTime] = useState<number | null>(null);
+
   if (!track) return null;
 
-  const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const displayTime = dragTime !== null ? dragTime : currentTime;
+  const progress = duration > 0 ? Math.min(100, (displayTime / duration) * 100) : 0;
 
   return (
     <>
@@ -287,15 +290,26 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
               className="text-[11px] font-mono-tabular w-9 text-right shrink-0"
               style={{ color: 'var(--vs-muted)' }}
             >
-              {formatTime(currentTime)}
+              {formatTime(displayTime)}
             </span>
             <input
               type="range"
               min={0}
               max={duration > 0 ? duration : 100}
               step={0.5}
-              value={Math.min(currentTime, duration > 0 ? duration : 100)}
-              onChange={(e) => onSeek(Number(e.target.value))}
+              value={Math.min(displayTime, duration > 0 ? duration : 100)}
+              onPointerDown={() => setDragTime(currentTime)}
+              onChange={(e) => setDragTime(Number(e.target.value))}
+              onPointerUp={(e) => {
+                const target = Number((e.target as HTMLInputElement).value);
+                setDragTime(null);
+                onSeek(target);
+              }}
+              onKeyUp={(e) => {
+                const target = Number((e.target as HTMLInputElement).value);
+                setDragTime(null);
+                onSeek(target);
+              }}
               className="vs-slider flex-1"
               aria-label="Seek audio position"
             />
