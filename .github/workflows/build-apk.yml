@@ -24,8 +24,18 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure pre-installed Android SDK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_DIR"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          # Ensure cmdline-tools are on PATH if present
+          CMDLINE_BIN=$(find "$SDK_DIR/cmdline-tools" -maxdepth 2 -type d -name "bin" 2>/dev/null | head -n 1 || true)
+          if [ -n "$CMDLINE_BIN" ]; then
+            echo "$CMDLINE_BIN" >> "$GITHUB_PATH"
+            yes | "$CMDLINE_BIN/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -35,9 +45,22 @@ jobs:
 
       - name: Install Capacitor CLI & Android platform
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
           npx cap sync android
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+
+      - name: Ensure required Android SDK platform is installed
+        run: |
+          COMPILE_SDK=$(grep -Eo "compileSdkVersion\s*=\s*[0-9]+" android/variables.gradle 2>/dev/null | grep -Eo "[0-9]+" | head -n 1 || echo "35")
+          echo "Detected compileSdkVersion: $COMPILE_SDK"
+          CMDLINE_BIN=$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 2 -type d -name "bin" 2>/dev/null | head -n 1 || true)
+          if [ -n "$CMDLINE_BIN" ]; then
+            yes | "$CMDLINE_BIN/sdkmanager" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$ANDROID_HOME/platforms/android-$COMPILE_SDK" ]; then
+              "$CMDLINE_BIN/sdkmanager" "platforms;android-$COMPILE_SDK"
+            fi
+          fi
 
       - name: Apply custom Vs Music icon & Android permissions
         run: |
@@ -48,35 +71,28 @@ jobs:
           fi
           RES_DIR="android/app/src/main/res"
 
-          # Generate legacy & round icons for all densities
-          convert "$ICON_SRC" -resize 48x48^ -gravity center -extent 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher.png"
-          convert "$ICON_SRC" -resize 48x48^ -gravity center -extent 48x48 "$RES_DIR/mipmap-mdpi/ic_launcher_round.png"
-          convert "$ICON_SRC" -resize 72x72^ -gravity center -extent 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher.png"
-          convert "$ICON_SRC" -resize 72x72^ -gravity center -extent 72x72 "$RES_DIR/mipmap-hdpi/ic_launcher_round.png"
-          convert "$ICON_SRC" -resize 96x96^ -gravity center -extent 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher.png"
-          convert "$ICON_SRC" -resize 96x96^ -gravity center -extent 96x96 "$RES_DIR/mipmap-xhdpi/ic_launcher_round.png"
-          convert "$ICON_SRC" -resize 144x144^ -gravity center -extent 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher.png"
-          convert "$ICON_SRC" -resize 144x144^ -gravity center -extent 144x144 "$RES_DIR/mipmap-xxhdpi/ic_launcher_round.png"
-          convert "$ICON_SRC" -resize 192x192^ -gravity center -extent 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher.png"
-          convert "$ICON_SRC" -resize 192x192^ -gravity center -extent 192x192 "$RES_DIR/mipmap-xxxhdpi/ic_launcher_round.png"
+          if [ -f "$ICON_SRC" ]; then
+            for PAIR in "mdpi:48:108:76" "hdpi:72:162:114" "xhdpi:96:216:152" "xxhdpi:144:324:228" "xxxhdpi:192:432:304"; do
+              IFS=':' read -r DENSITY LEGACY FULL FG <<< "$PAIR"
+              mkdir -p "$RES_DIR/mipmap-$DENSITY"
+              convert "$ICON_SRC" -resize "${LEGACY}x${LEGACY}^" -gravity center -extent "${LEGACY}x${LEGACY}" "$RES_DIR/mipmap-$DENSITY/ic_launcher.png"
+              convert "$ICON_SRC" -resize "${LEGACY}x${LEGACY}^" -gravity center -extent "${LEGACY}x${LEGACY}" "$RES_DIR/mipmap-$DENSITY/ic_launcher_round.png"
+              convert "$ICON_SRC" -resize "${FG}x${FG}^" -gravity center -background none -extent "${FULL}x${FULL}" "$RES_DIR/mipmap-$DENSITY/ic_launcher_foreground.png"
+            done
+          fi
 
-          # Generate padded adaptive foreground icons so nothing gets clipped
-          convert "$ICON_SRC" -resize 76x76^ -gravity center -background none -extent 108x108 "$RES_DIR/mipmap-mdpi/ic_launcher_foreground.png"
-          convert "$ICON_SRC" -resize 114x114^ -gravity center -background none -extent 162x162 "$RES_DIR/mipmap-hdpi/ic_launcher_foreground.png"
-          convert "$ICON_SRC" -resize 152x152^ -gravity center -background none -extent 216x216 "$RES_DIR/mipmap-xhdpi/ic_launcher_foreground.png"
-          convert "$ICON_SRC" -resize 228x228^ -gravity center -background none -extent 324x324 "$RES_DIR/mipmap-xxhdpi/ic_launcher_foreground.png"
-          convert "$ICON_SRC" -resize 304x304^ -gravity center -background none -extent 432x432 "$RES_DIR/mipmap-xxxhdpi/ic_launcher_foreground.png"
-
-          # Match adaptive icon background to Vs Music dark theme
           if [ -f "$RES_DIR/values/ic_launcher_background.xml" ]; then
             sed -i 's/#[0-9A-Fa-f]\{6\}/#0f070c/g' "$RES_DIR/values/ic_launcher_background.xml"
           fi
 
-          # Ensure INTERNET + WAKE_LOCK permissions & cleartext API support
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$MANIFEST"
-          if ! grep -q "android.permission.WAKE_LOCK" "$MANIFEST"; then
-            sed -i 's|</manifest>|    <uses-permission android:name="android.permission.WAKE_LOCK" />\n</manifest>|' "$MANIFEST"
+          if [ -f "$MANIFEST" ]; then
+            if ! grep -q "usesCleartextTraffic" "$MANIFEST"; then
+              sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$MANIFEST"
+            fi
+            if ! grep -q "android.permission.WAKE_LOCK" "$MANIFEST"; then
+              sed -i 's|</manifest>|    <uses-permission android:name="android.permission.WAKE_LOCK" />\n</manifest>|' "$MANIFEST"
+            fi
           fi
 
       - name: Build Debug APK
