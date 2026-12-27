@@ -8,6 +8,8 @@ on:
 jobs:
   build-android-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -48,6 +50,26 @@ jobs:
           else
             npm install --legacy-peer-deps
           fi
+
+      - name: Auto-bump version & build number for automatic updates
+        id: ver
+        run: |
+          AUTO_BUILD=$((250 + ${{ github.run_number }}))
+          AUTO_VERSION="2.5.${{ github.run_number }}"
+          echo "build_number=$AUTO_BUILD" >> "$GITHUB_OUTPUT"
+          echo "version_name=$AUTO_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building Vs Music v$AUTO_VERSION (build #$AUTO_BUILD)"
+          if [ -f "src/constants/version.ts" ]; then
+            sed -i "s/export const APP_VERSION = '[^']*';/export const APP_VERSION = '$AUTO_VERSION';/" src/constants/version.ts
+            sed -i "s/export const APP_BUILD_NUMBER = [0-9]*;/export const APP_BUILD_NUMBER = $AUTO_BUILD;/" src/constants/version.ts
+          fi
+          COMMIT_MSG=$(git log -1 --pretty=%B | head -n 5 | tr '\r' ' ')
+          {
+            echo "notes<<EOF"
+            echo "build:$AUTO_BUILD"
+            echo "$COMMIT_MSG"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Verify config & build web app
         run: |
@@ -287,13 +309,15 @@ jobs:
             console.log("Upgraded MediaSessionService.java for Spotify-grade Dynamic Island / Live Updates!");
           '
 
-      - name: Set app version (2.5.0 / 250) and check release signing secrets
+      - name: Set Android versionCode / versionName and check release signing secrets
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          AUTO_BUILD: ${{ steps.ver.outputs.build_number }}
+          AUTO_VERSION: ${{ steps.ver.outputs.version_name }}
         run: |
           APP_GRADLE="android/app/build.gradle"
           if [ -f "$APP_GRADLE" ]; then
@@ -301,8 +325,8 @@ jobs:
               const fs = require("fs");
               const p = "android/app/build.gradle";
               let g = fs.readFileSync(p, "utf8");
-              g = g.replace(/versionCode\s+\d+/, "versionCode 250");
-              g = g.replace(/versionName\s+"[^"]*"/, "versionName \"2.5.0\"");
+              g = g.replace(/versionCode\s+\d+/, "versionCode " + process.env.AUTO_BUILD);
+              g = g.replace(/versionName\s+"[^"]*"/, "versionName \"" + process.env.AUTO_VERSION + "\"");
               fs.writeFileSync(p, g);
             '
           fi
@@ -398,4 +422,29 @@ jobs:
           name: Vs-Music-APK
           path: Vs-Music.apk
           retention-days: 30
+
+      - name: Prepare direct-download APK for GitHub Release
+        run: |
+          mkdir -p dist-release
+          if [ -f "Vs-Music-release.apk" ]; then
+            cp Vs-Music-release.apk dist-release/Vs-Music.apk
+          elif [ -f "Vs-Music.apk" ]; then
+            cp Vs-Music.apk dist-release/Vs-Music.apk
+          else
+            echo "::error::No built APK found to publish!"
+            exit 1
+          fi
+          ls -lh dist-release/Vs-Music.apk
+
+      - name: Publish automatic GitHub Release (triggers in-app Update Popup on all phones!)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version_name }}
+          name: Vs Music v${{ steps.ver.outputs.version_name }}
+          body: ${{ steps.ver.outputs.notes }}
+          make_latest: "true"
+          files: dist-release/Vs-Music.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
 

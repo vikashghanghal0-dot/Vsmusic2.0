@@ -17,9 +17,64 @@ import {
   APP_BUILD_NUMBER,
   APP_VERSION,
   DEFAULT_APK_URL,
+  GITHUB_LATEST_RELEASE_API,
   type AppReleaseDoc,
 } from '../constants/version';
 import { useVip } from '../context/VipContext';
+
+interface GitHubReleaseResponse {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  assets?: Array<{
+    name?: string;
+    browser_download_url?: string;
+  }>;
+}
+
+function parseGitHubRelease(data: GitHubReleaseResponse): AppReleaseDoc | null {
+  if (!data || typeof data !== 'object') return null;
+  const tag = String(data.tag_name || '').trim();
+  const body = String(data.body || '');
+
+  // Prefer explicit build:<number> marker embedded by build-apk.yml
+  let buildNumber = 0;
+  const buildMatch = body.match(/build:(\d+)/i);
+  if (buildMatch) {
+    buildNumber = Number(buildMatch[1]);
+  } else {
+    // Fallback: parse v2.5.<num> tag
+    const verParts = tag.replace(/^v/i, '').split('.');
+    if (verParts.length >= 3 && /^\d+$/.test(verParts[2])) {
+      buildNumber = 250 + Number(verParts[2]);
+    }
+  }
+  if (!Number.isFinite(buildNumber) || buildNumber <= APP_BUILD_NUMBER) return null;
+
+  const apkAsset = Array.isArray(data.assets)
+    ? data.assets.find(
+        (a) =>
+          typeof a?.browser_download_url === 'string' &&
+          a.browser_download_url.startsWith('https://') &&
+          /\.apk$/i.test(a.name || a.browser_download_url)
+      )
+    : undefined;
+
+  const notes = body
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/^build:\d+$/i.test(line))
+    .slice(0, 6);
+
+  return {
+    version: tag.replace(/^v/i, '') || `build-${buildNumber}`,
+    buildNumber,
+    title: data.name?.trim() || `Vs Music ${tag || 'New Update'} Live!`,
+    notes: notes.length > 0 ? notes : ['Bug fixes & new features from GitHub'],
+    apkUrl: apkAsset?.browser_download_url || DEFAULT_APK_URL,
+    forceUpdate: false,
+  };
+}
 
 const DISMISSED_KEY = 'vs_dismissed_release_build_v1';
 const ADMIN_EMAIL = 'vikashghanghal0@gmail.com';
@@ -31,6 +86,7 @@ interface UpdatePopupProps {
 export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
   const { user } = useVip();
   const [cloudRelease, setCloudRelease] = useState<AppReleaseDoc | null>(null);
+  const [githubRelease, setGithubRelease] = useState<AppReleaseDoc | null>(null);
   const [swReady, setSwReady] = useState(false);
   const [dismissedBuild, setDismissedBuild] = useState<number>(() => {
     try {
@@ -57,7 +113,40 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
   const [pubStatus, setPubStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [publishing, setPublishing] = useState(false);
 
-  // Real-time Firestore listener for Admin-published updates (works for Web, PWA, & Android APK!)
+  // Automatic zero-login GitHub Releases update checker (runs on open, app resume & every 10 min)
+  useEffect(() => {
+    let active = true;
+    const checkGithubRelease = async () => {
+      try {
+        const res = await fetch(GITHUB_LATEST_RELEASE_API, {
+          cache: 'no-store',
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as GitHubReleaseResponse;
+        if (!active) return;
+        setGithubRelease(parseGitHubRelease(json));
+      } catch {
+        // Offline or rate-limited — ignore quietly
+      }
+    };
+
+    checkGithubRelease();
+    const intervalId = window.setInterval(checkGithubRelease, 10 * 60 * 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkGithubRelease();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // Real-time Firestore listener for Admin-published updates (optional manual override)
   useEffect(() => {
     const unsub = onSnapshot(
       doc(db, 'appConfig', 'release'),
@@ -104,17 +193,25 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
     };
   }, []);
 
+  // Pick whichever available update (automatic GitHub Release or manual Firestore broadcast) is newer
+  const activeRelease: AppReleaseDoc | null =
+    githubRelease && cloudRelease
+      ? githubRelease.buildNumber >= cloudRelease.buildNumber
+        ? githubRelease
+        : cloudRelease
+      : githubRelease || cloudRelease;
+
   const showCloudPopup =
-    Boolean(cloudRelease) &&
-    (Boolean(cloudRelease?.forceUpdate) || (cloudRelease?.buildNumber || 0) > dismissedBuild);
+    Boolean(activeRelease) &&
+    (Boolean(activeRelease?.forceUpdate) || (activeRelease?.buildNumber || 0) > dismissedBuild);
 
   const showSwPopup = !showCloudPopup && swReady && !swDismissed;
 
   const dismissCloud = () => {
-    if (!cloudRelease || cloudRelease.forceUpdate) return;
-    setDismissedBuild(cloudRelease.buildNumber);
+    if (!activeRelease || activeRelease.forceUpdate) return;
+    setDismissedBuild(activeRelease.buildNumber);
     try {
-      localStorage.setItem(DISMISSED_KEY, String(cloudRelease.buildNumber));
+      localStorage.setItem(DISMISSED_KEY, String(activeRelease.buildNumber));
     } catch {
       // ignore storage errors
     }
@@ -185,7 +282,7 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
                   'radial-gradient(ellipse 90% 65% at 50% 0%, rgba(126,34,206,0.38), rgba(13,9,18,0.98) 70%)',
               }}
             >
-              {!(showCloudPopup && cloudRelease?.forceUpdate) && (
+              {!(showCloudPopup && activeRelease?.forceUpdate) && (
                 <button
                   type="button"
                   onClick={() => (showCloudPopup ? dismissCloud() : setSwDismissed(true))}
@@ -205,23 +302,23 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
               <div className="text-center">
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#f5d77a]/35 bg-black/40 px-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#f5d77a]">
                   <Sparkles className="h-3 w-3" />
-                  {showCloudPopup ? `v${cloudRelease?.version} Available` : 'New Web Update'}
+                  {showCloudPopup ? `v${activeRelease?.version} Available` : 'New Web Update'}
                 </span>
                 <h2 className="mt-2.5 text-xl font-black tracking-tight">
-                  {showCloudPopup ? cloudRelease?.title : 'Fresh Update Ready!'}
+                  {showCloudPopup ? activeRelease?.title : 'Fresh Update Ready!'}
                 </h2>
                 <p className="mt-1 text-xs text-[#cbbd9b]">
                   Current version: v{APP_VERSION} · Update karke naye features ka maza lo!
                 </p>
               </div>
 
-              {showCloudPopup && cloudRelease && cloudRelease.notes.length > 0 && (
+              {showCloudPopup && activeRelease && activeRelease.notes.length > 0 && (
                 <div className="mt-4 rounded-2xl border border-white/10 bg-black/40 p-4 space-y-2">
                   <p className="text-[10px] font-bold uppercase tracking-widest text-[#f5d77a]">
                     What&apos;s New
                   </p>
                   <ul className="space-y-1.5">
-                    {cloudRelease.notes.map((n, idx) => (
+                    {activeRelease.notes.map((n, idx) => (
                       <li key={idx} className="flex items-start gap-2 text-xs text-[#ede6d6]">
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5 text-emerald-300" />
                         <span>{n}</span>
@@ -232,17 +329,18 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
               )}
 
               <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
-                {showCloudPopup && cloudRelease?.apkUrl ? (
+                {showCloudPopup && activeRelease?.apkUrl ? (
                   <a
-                    href={cloudRelease.apkUrl}
+                    href={activeRelease.apkUrl}
+                    download="Vs-Music.apk"
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => !cloudRelease.forceUpdate && dismissCloud()}
+                    onClick={() => !activeRelease.forceUpdate && dismissCloud()}
                     className="flex-1 inline-flex items-center justify-center gap-2 rounded-full py-2.5 px-5 text-xs font-extrabold text-[#090704] shadow-[0_0_24px_rgba(212,175,55,0.3)]"
                     style={{ background: 'linear-gradient(135deg, #b8860b 0%, #f5d77a 52%, #d4af37 100%)' }}
                   >
                     <Download className="h-4 w-4" />
-                    Download Update
+                    Download &amp; Update APK
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 ) : (
@@ -260,7 +358,7 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
                   </button>
                 )}
 
-                {!(showCloudPopup && cloudRelease?.forceUpdate) && (
+                {!(showCloudPopup && activeRelease?.forceUpdate) && (
                   <button
                     type="button"
                     onClick={() => (showCloudPopup ? dismissCloud() : setSwDismissed(true))}

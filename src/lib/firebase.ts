@@ -71,9 +71,36 @@ export async function testFirestoreConnection(): Promise<boolean> {
   }
 }
 
+function isNativeCapacitorApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
 export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+  if (isNativeCapacitorApp()) {
+    throw new Error(
+      'Android APK ke andar Google Sign-In block hota hai. Login karne ke liye app ko browser link (ais-pre...) me kholein — songs aur auto-updates APK me bina login ke bhi chalenge!'
+    );
+  }
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error(
+        `Login domain authorized nahi hai (${window.location.hostname}). Firebase Console > Authentication > Settings > Authorized domains me is domain ko add karein.`
+      );
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Browser ne login popup block kar diya. Popup allow karke dobara try karein.');
+    }
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Login popup band kar diya gaya.');
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser(): Promise<void> {
