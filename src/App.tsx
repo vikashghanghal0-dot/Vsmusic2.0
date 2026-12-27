@@ -1,0 +1,2038 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Clapperboard,
+  CloudRain,
+  Disc3,
+  Download,
+  Dumbbell,
+  Flame,
+  FolderPlus,
+  HardDrive,
+  Heart,
+  Library,
+  ListMusic,
+  Mic,
+  Moon,
+  Music,
+  Palette,
+  Pin,
+  Play,
+  RefreshCw,
+  Search,
+  Server,
+  Shuffle,
+  SlidersHorizontal,
+  Square,
+  Video,
+  Wind,
+  X,
+} from 'lucide-react';
+import { Artwork } from './components/Artwork';
+import { BottomPlayer } from './components/BottomPlayer';
+import { FullPlayerModal } from './components/FullPlayerModal';
+import {
+  AddToPlaylistModal,
+  ApiManagerModal,
+  CarModeModal,
+  CreatorModal,
+  EqualizerModal,
+  SharePosterModal,
+  StatsModal,
+  ThemeModal,
+} from './components/Modals';
+import { MoviesView } from './components/MoviesView';
+import { OfflineView } from './components/OfflineView';
+import { PlaylistsView } from './components/PlaylistsView';
+import { QueueLyricsDrawer } from './components/QueueLyricsDrawer';
+import { VideosView } from './components/VideosView';
+import {
+  ASSETS,
+  CREATOR_INFO,
+  DEFAULT_API_SOURCES,
+  LANGUAGE_SHELVES,
+  QUICK_CHIPS,
+  SUGGEST_SEEDS,
+  THEMES,
+} from './constants';
+import { audioEngine } from './services/audioEngine';
+import {
+  fetchLyrics,
+  formatTime,
+  loadMixedFeed,
+  searchTracks,
+} from './services/musicApi';
+import {
+  deleteOfflineRecord,
+  downloadTrackToOffline,
+  formatBytes,
+  getAllOfflineTracks,
+  saveLocalFileToOffline,
+} from './services/offlineDb';
+import type {
+  AmbientMode,
+  ApiSource,
+  AudioQuality,
+  LanguageId,
+  ListeningStats,
+  LyricLine,
+  MovieMetaMap,
+  MovieWatchStatus,
+  OfflineRecord,
+  PlaylistMap,
+  RepeatMode,
+  TabId,
+  ThemeConfig,
+  Track,
+} from './types';
+
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const DEFAULT_STATS: ListeningStats = {
+  totalPlays: 0,
+  totalMinutes: 0,
+  artistPlays: {},
+  trackPlays: {},
+};
+
+export default function App() {
+  // Navigation & Theme
+  const [activeTab, setActiveTab] = useState<TabId>('music');
+  const [themeId, setThemeId] = useState<string>(() =>
+    readStorage('vs_theme_id_v2', THEMES[0].id)
+  );
+  const theme: ThemeConfig = useMemo(
+    () => THEMES.find((t) => t.id === themeId) || THEMES[0],
+    [themeId]
+  );
+
+  // Apply CSS custom properties whenever theme changes
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--vs-bg', theme.bg);
+    root.style.setProperty('--vs-bg-elevated', theme.bgElevated);
+    root.style.setProperty('--vs-surface', theme.surface);
+    root.style.setProperty('--vs-surface-hover', theme.surfaceHover);
+    root.style.setProperty('--vs-surface-solid', theme.surfaceSolid);
+    root.style.setProperty('--vs-border', theme.border);
+    root.style.setProperty('--vs-border-strong', theme.borderStrong);
+    root.style.setProperty('--vs-text', theme.text);
+    root.style.setProperty('--vs-text-secondary', theme.textSecondary);
+    root.style.setProperty('--vs-muted', theme.muted);
+    root.style.setProperty('--vs-accent', theme.accent);
+    root.style.setProperty('--vs-accent-ink', theme.accentInk);
+    root.style.setProperty('--vs-accent-2', theme.accent2);
+    root.style.setProperty('--vs-accent-soft', theme.accentSoft);
+    root.style.setProperty('--vs-glow-1', theme.glow1);
+    root.style.setProperty('--vs-glow-2', theme.glow2);
+    root.style.setProperty('--vs-glow-3', theme.glow3);
+    root.style.setProperty('--vs-chrome', theme.chrome);
+    root.classList.toggle('dark', !theme.isLight);
+    try {
+      localStorage.setItem('vs_theme_id_v2', JSON.stringify(theme.id));
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  // Persisted Collections & Settings
+  const [apiSources, setApiSources] = useState<ApiSource[]>(() =>
+    readStorage('vs_api_sources', DEFAULT_API_SOURCES)
+  );
+  const [quality, setQuality] = useState<AudioQuality>(() =>
+    readStorage('vs_audio_quality', '320')
+  );
+  const [likedTracks, setLikedTracks] = useState<Track[]>(() =>
+    readStorage('vs_liked_tracks', [])
+  );
+  const [playlists, setPlaylists] = useState<PlaylistMap>(() =>
+    readStorage('vs_playlists', {})
+  );
+  const [recentTracks, setRecentTracks] = useState<Track[]>(() =>
+    readStorage('vs_recent_tracks', [])
+  );
+  const [pinnedTrack, setPinnedTrack] = useState<Track | null>(() =>
+    readStorage('vs_pinned_track', null)
+  );
+  const [searchHistory, setSearchHistory] = useState<string[]>(() =>
+    readStorage('vs_search_history', [])
+  );
+  const [movieMeta, setMovieMeta] = useState<MovieMetaMap>(() =>
+    readStorage('vs_movie_meta', {})
+  );
+  const [songNotes, setSongNotes] = useState<Record<string, string>>(() =>
+    readStorage('vs_song_notes', {})
+  );
+  const [stats, setStats] = useState<ListeningStats>(() =>
+    readStorage('vs_stats', DEFAULT_STATS)
+  );
+  const [eqGains, setEqGains] = useState<[number, number, number, number, number]>(() =>
+    readStorage('vs_eq_gains', [0, 0, 0, 0, 0])
+  );
+
+  // Sync persisted state
+  useEffect(() => {
+    try { localStorage.setItem('vs_api_sources', JSON.stringify(apiSources)); } catch { /* ignore */ }
+  }, [apiSources]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_audio_quality', JSON.stringify(quality)); } catch { /* ignore */ }
+  }, [quality]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_liked_tracks', JSON.stringify(likedTracks)); } catch { /* ignore */ }
+  }, [likedTracks]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_playlists', JSON.stringify(playlists)); } catch { /* ignore */ }
+  }, [playlists]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_recent_tracks', JSON.stringify(recentTracks)); } catch { /* ignore */ }
+  }, [recentTracks]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_pinned_track', JSON.stringify(pinnedTrack)); } catch { /* ignore */ }
+  }, [pinnedTrack]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_search_history', JSON.stringify(searchHistory)); } catch { /* ignore */ }
+  }, [searchHistory]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_movie_meta', JSON.stringify(movieMeta)); } catch { /* ignore */ }
+  }, [movieMeta]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_song_notes', JSON.stringify(songNotes)); } catch { /* ignore */ }
+  }, [songNotes]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_stats', JSON.stringify(stats)); } catch { /* ignore */ }
+  }, [stats]);
+  useEffect(() => {
+    audioEngine.setEQGains(eqGains);
+    try { localStorage.setItem('vs_eq_gains', JSON.stringify(eqGains)); } catch { /* ignore */ }
+  }, [eqGains]);
+
+  // Catalog & Search State
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [feedTitle, setFeedTitle] = useState('Trending Now');
+  const [feedLoading, setFeedLoading] = useState(true);
+  const [activeLang, setActiveLang] = useState<LanguageId>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [showSuggest, setShowSuggest] = useState(false);
+
+  // Offline IndexedDB Records
+  const [offlineRecords, setOfflineRecords] = useState<OfflineRecord[]>([]);
+  useEffect(() => {
+    getAllOfflineTracks().then(setOfflineRecords);
+  }, []);
+
+  // Playback State
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const activeBlobUrlRef = useRef<string | null>(null);
+  const [queue, setQueue] = useState<Track[]>([]);
+  const [currentIndex, setCurrentIndex] = useState(-1);
+  const currentTrack = currentIndex >= 0 ? queue[currentIndex] || null : null;
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isAudioLoading, setIsAudioLoading] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.9);
+  const [isMuted, setIsMuted] = useState(false);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatMode>('off');
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [slowedMode, setSlowedMode] = useState(false);
+  const [is8D, setIs8D] = useState(false);
+  const [ambientMode, setAmbientMode] = useState<AmbientMode>('off');
+  const [abLoop, setAbLoop] = useState<{ a: number | null; b: number | null }>({ a: null, b: null });
+  const [sleepEndAt, setSleepEndAt] = useState<number | null>(null);
+  const [sleepMinutesLeft, setSleepMinutesLeft] = useState<number | null>(null);
+
+  // Lyrics State
+  const [lyrics, setLyrics] = useState<{ synced: LyricLine[]; plain: string; source: string }>({
+    synced: [],
+    plain: '',
+    source: '',
+  });
+  const [lyricsLoading, setLyricsLoading] = useState(false);
+  const [lyricsOffset, setLyricsOffset] = useState(0);
+
+  // UI Overlays & Modals
+  const [fullPlayerOpen, setFullPlayerOpen] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [rightPanelTab, setRightPanelTab] = useState<'queue' | 'lyrics'>('queue');
+  const [eqModalOpen, setEqModalOpen] = useState(false);
+  const [themeModalOpen, setThemeModalOpen] = useState(false);
+  const [apiModalOpen, setApiModalOpen] = useState(false);
+  const [creatorModalOpen, setCreatorModalOpen] = useState(false);
+  const [statsModalOpen, setStatsModalOpen] = useState(false);
+  const [posterModalOpen, setPosterModalOpen] = useState(false);
+  const [carModeOpen, setCarModeOpen] = useState(false);
+  const [playlistTarget, setPlaylistTarget] = useState<Track | null>(null);
+
+  // Toast Notification
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  // Load initial mixed feed
+  const refreshMixedFeed = useCallback(async () => {
+    setFeedLoading(true);
+    setActiveLang('all');
+    setFeedTitle('Trending Now');
+    const results = await loadMixedFeed(apiSources, quality);
+    setTracks(results);
+    setFeedLoading(false);
+  }, [apiSources, quality]);
+
+  useEffect(() => {
+    refreshMixedFeed();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Search tracks
+  const runSearch = useCallback(
+    async (rawQuery: string, label?: string) => {
+      const q = rawQuery.trim();
+      if (!q) {
+        refreshMixedFeed();
+        return;
+      }
+      setActiveTab('music');
+      setShowSuggest(false);
+      setFeedLoading(true);
+      setFeedTitle(label || `Results for “${q}”`);
+      setSearchHistory((prev) => [q, ...prev.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8));
+      const results = await searchTracks(q, apiSources, quality);
+      setTracks(results);
+      setFeedLoading(false);
+    },
+    [apiSources, quality, refreshMixedFeed]
+  );
+
+  const selectLanguageShelf = (langId: LanguageId) => {
+    setActiveLang(langId);
+    setActiveTab('music');
+    if (langId === 'all') {
+      refreshMixedFeed();
+      return;
+    }
+    const shelf = LANGUAGE_SHELVES.find((s) => s.id === langId);
+    if (shelf) {
+      setSearchInput('');
+      setFeedLoading(true);
+      setFeedTitle(`${shelf.label} Hits`);
+      searchTracks(shelf.query, apiSources, quality).then((res) => {
+        setTracks(res);
+        setFeedLoading(false);
+      });
+    }
+  };
+
+  // Start playing a specific track (creating/updating playback source)
+  const playTrackNow = useCallback(
+    async (track: Track, offlineBlob?: Blob) => {
+      const audio = audioRef.current;
+      if (!audio) return;
+
+      setIsAudioLoading(true);
+      setCurrentTime(0);
+      setDuration(track.duration || 0);
+      setAbLoop({ a: null, b: null });
+
+      if (activeBlobUrlRef.current) {
+        URL.revokeObjectURL(activeBlobUrlRef.current);
+        activeBlobUrlRef.current = null;
+      }
+
+      let src = track.streamUrls?.[quality] || track.streamUrl;
+      if (offlineBlob) {
+        src = URL.createObjectURL(offlineBlob);
+        activeBlobUrlRef.current = src;
+        // Local same-origin blobs support full Web Audio EQ/Analyser safely
+        audioEngine.attachElement(audio, false);
+      } else {
+        // Remote streams avoid crossOrigin issues so every song plays reliably
+        audioEngine.attachElement(audio, true);
+      }
+
+      audio.src = src;
+      audio.volume = isMuted ? 0 : volume;
+      audio.playbackRate = slowedMode ? 0.85 : playbackRate;
+
+      try {
+        await audio.play();
+        setIsPlaying(true);
+      } catch {
+        setIsPlaying(false);
+        notify('Tap play to start audio.');
+      } finally {
+        setIsAudioLoading(false);
+      }
+
+      // Record recents & stats
+      setRecentTracks((prev) => [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 14));
+      setStats((prev) => {
+        const primaryArtist = track.artist.split(',')[0].trim() || 'Unknown';
+        const existingTrack = prev.trackPlays[track.id] || {
+          title: track.title,
+          artist: primaryArtist,
+          count: 0,
+        };
+        return {
+          totalPlays: prev.totalPlays + 1,
+          totalMinutes: prev.totalMinutes + (track.duration > 0 ? track.duration / 60 : 3.2),
+          artistPlays: {
+            ...prev.artistPlays,
+            [primaryArtist]: (prev.artistPlays[primaryArtist] || 0) + 1,
+          },
+          trackPlays: {
+            ...prev.trackPlays,
+            [track.id]: { ...existingTrack, count: existingTrack.count + 1 },
+          },
+        };
+      });
+
+      // MediaSession metadata
+      if ('mediaSession' in navigator) {
+        try {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: track.title,
+            artist: track.artist,
+            album: track.album || 'Vs Music',
+            artwork: [{ src: track.artwork || ASSETS.defaultCover, sizes: '512x512', type: 'image/jpeg' }],
+          });
+        } catch {
+          // ignore
+        }
+      }
+
+      // Fetch synced lyrics in background
+      setLyricsLoading(true);
+      setLyricsOffset(0);
+      fetchLyrics(track).then((res) => {
+        setLyrics(res);
+        setLyricsLoading(false);
+      });
+    },
+    [isMuted, notify, playbackRate, quality, slowedMode, volume]
+  );
+
+  const playFromList = useCallback(
+    (list: Track[], index: number) => {
+      const target = list[index];
+      if (!target) return;
+      setQueue(list);
+      setCurrentIndex(index);
+      const offlineMatch = offlineRecords.find((r) => r.id === target.id && r.blob);
+      playTrackNow(target, offlineMatch?.blob);
+    },
+    [offlineRecords, playTrackNow]
+  );
+
+  const playOfflineRecord = useCallback(
+    (record: OfflineRecord) => {
+      const audioRecs = offlineRecords.filter((r) => r.mediaType !== 'video');
+      const idx = audioRecs.findIndex((r) => r.id === record.id);
+      setQueue(audioRecs);
+      setCurrentIndex(Math.max(0, idx));
+      playTrackNow(record, record.blob);
+    },
+    [offlineRecords, playTrackNow]
+  );
+
+  const togglePlay = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !currentTrack) return;
+    if (audio.paused) {
+      audio.play().then(() => setIsPlaying(true)).catch(() => {});
+    } else {
+      audio.pause();
+      setIsPlaying(false);
+    }
+  }, [currentTrack]);
+
+  const handleNext = useCallback(() => {
+    if (queue.length === 0) return;
+    if (repeat === 'one' && audioRef.current) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.play().catch(() => {});
+      return;
+    }
+    let nextIdx = currentIndex + 1;
+    if (shuffle && queue.length > 1) {
+      do {
+        nextIdx = Math.floor(Math.random() * queue.length);
+      } while (nextIdx === currentIndex);
+    } else if (nextIdx >= queue.length) {
+      if (repeat === 'all') nextIdx = 0;
+      else {
+        setIsPlaying(false);
+        return;
+      }
+    }
+    const target = queue[nextIdx];
+    setCurrentIndex(nextIdx);
+    const offlineMatch = offlineRecords.find((r) => r.id === target.id && r.blob);
+    playTrackNow(target, offlineMatch?.blob);
+  }, [currentIndex, offlineRecords, playTrackNow, queue, repeat, shuffle]);
+
+  const handlePrev = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio && audio.currentTime > 3) {
+      audio.currentTime = 0;
+      return;
+    }
+    if (queue.length === 0) return;
+    const prevIdx = currentIndex - 1 < 0 ? queue.length - 1 : currentIndex - 1;
+    const target = queue[prevIdx];
+    setCurrentIndex(prevIdx);
+    const offlineMatch = offlineRecords.find((r) => r.id === target.id && r.blob);
+    playTrackNow(target, offlineMatch?.blob);
+  }, [currentIndex, offlineRecords, playTrackNow, queue]);
+
+  // Wire audio element events
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    let lastTick = 0;
+    const onTime = () => {
+      const t = audio.currentTime;
+      if (abLoop.a !== null && abLoop.b !== null && t >= abLoop.b) {
+        audio.currentTime = abLoop.a;
+        setCurrentTime(abLoop.a);
+        return;
+      }
+      const now = performance.now();
+      const minInterval = fullPlayerOpen || rightPanelOpen ? 100 : 280;
+      if (now - lastTick >= minInterval) {
+        lastTick = now;
+        setCurrentTime(t);
+      }
+    };
+    const onLoaded = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(audio.duration);
+      }
+    };
+    const onEnded = () => handleNext();
+    const onPlay = () => setIsPlaying(true);
+    const onPause = () => setIsPlaying(false);
+    const onError = () => {
+      setIsAudioLoading(false);
+      if (currentTrack && !currentTrack.isOffline && queue.length > 1) {
+        notify('Stream unavailable — skipping to next track.');
+        window.setTimeout(() => handleNext(), 600);
+      }
+    };
+
+    audio.addEventListener('timeupdate', onTime);
+    audio.addEventListener('loadedmetadata', onLoaded);
+    audio.addEventListener('ended', onEnded);
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('error', onError);
+
+    return () => {
+      audio.removeEventListener('timeupdate', onTime);
+      audio.removeEventListener('loadedmetadata', onLoaded);
+      audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('error', onError);
+    };
+  }, [abLoop, currentTrack, fullPlayerOpen, handleNext, notify, queue.length, rightPanelOpen]);
+
+  // Sync volume & playback rate
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = isMuted ? 0 : volume;
+    }
+  }, [volume, isMuted]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = slowedMode ? 0.85 : playbackRate;
+    }
+  }, [playbackRate, slowedMode]);
+
+  // Sleep timer tick
+  useEffect(() => {
+    if (!sleepEndAt) {
+      setSleepMinutesLeft(null);
+      return;
+    }
+    const tick = () => {
+      const ms = sleepEndAt - Date.now();
+      if (ms <= 0) {
+        setSleepEndAt(null);
+        setSleepMinutesLeft(null);
+        audioRef.current?.pause();
+        setIsPlaying(false);
+        notify('Sleep timer paused playback.');
+      } else {
+        setSleepMinutesLeft(Math.ceil(ms / 60000));
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 10000);
+    return () => window.clearInterval(id);
+  }, [sleepEndAt, notify]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space' && currentTrack) {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === 'ArrowRight' && audioRef.current && currentTrack) {
+        audioRef.current.currentTime = Math.min(
+          duration || 9999,
+          audioRef.current.currentTime + 5
+        );
+      } else if (e.code === 'ArrowLeft' && audioRef.current && currentTrack) {
+        audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 5);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [currentTrack, duration, togglePlay]);
+
+  // MediaSession hardware controls
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.setActionHandler('play', togglePlay);
+      navigator.mediaSession.setActionHandler('pause', togglePlay);
+      navigator.mediaSession.setActionHandler('nexttrack', handleNext);
+      navigator.mediaSession.setActionHandler('previoustrack', handlePrev);
+    } catch {
+      // ignore unsupported
+    }
+  }, [togglePlay, handleNext, handlePrev]);
+
+  // Actions
+  const likedIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
+  const offlineIds = useMemo(() => new Set(offlineRecords.map((r) => r.id)), [offlineRecords]);
+
+  const toggleLike = (track: Track) => {
+    setLikedTracks((prev) => {
+      const exists = prev.some((t) => t.id === track.id);
+      notify(exists ? 'Removed from Liked Songs.' : 'Saved to Liked Songs.');
+      return exists ? prev.filter((t) => t.id !== track.id) : [track, ...prev];
+    });
+  };
+
+  const handleSaveOffline = async (track: Track) => {
+    if (offlineIds.has(track.id)) {
+      notify('Already saved in Offline Library.');
+      return;
+    }
+    notify(`Saving “${track.title}” offline...`);
+    try {
+      const rec = await downloadTrackToOffline(track);
+      setOfflineRecords((prev) => [rec, ...prev.filter((r) => r.id !== rec.id)]);
+      notify('Saved to Offline Library.');
+    } catch {
+      notify('Could not save this stream offline (CORS restricted).');
+    }
+  };
+
+  const handleAddLocalFiles = async (files: FileList, type: 'audio' | 'video') => {
+    const added: OfflineRecord[] = [];
+    for (const file of Array.from(files)) {
+      const rec = await saveLocalFileToOffline(
+        file,
+        type,
+        type === 'video' ? ASSETS.videoBanner : ASSETS.defaultCover
+      );
+      added.push(rec);
+    }
+    setOfflineRecords((prev) => [...added, ...prev]);
+    notify(`Added ${added.length} local ${type} file${added.length > 1 ? 's' : ''}.`);
+  };
+
+  const handleDeleteOffline = async (id: string) => {
+    await deleteOfflineRecord(id);
+    setOfflineRecords((prev) => prev.filter((r) => r.id !== id));
+    notify('Removed from Offline Library.');
+  };
+
+  const handleStartVoiceSearch = () => {
+    interface SpeechRecognitionLike {
+      lang: string;
+      interimResults: boolean;
+      onresult: ((e: { results?: ArrayLike<ArrayLike<{ transcript?: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      start: () => void;
+    }
+    type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+    const win = window as unknown as {
+      SpeechRecognition?: SpeechRecognitionCtor;
+      webkitSpeechRecognition?: SpeechRecognitionCtor;
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) {
+      notify('Voice search is not supported in this browser.');
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = 'en-IN';
+      rec.interimResults = false;
+      notify('Listening...');
+      rec.onresult = (e) => {
+        const spoken = e.results?.[0]?.[0]?.transcript || '';
+        if (spoken) {
+          setSearchInput(spoken);
+          runSearch(spoken);
+        }
+      };
+      rec.onerror = () => notify('Could not hear speech.');
+      rec.start();
+    } catch {
+      notify('Could not start voice search.');
+    }
+  };
+
+  const handleSurpriseMe = () => {
+    if (tracks.length === 0) return;
+    const idx = Math.floor(Math.random() * tracks.length);
+    playFromList(tracks, idx);
+    notify(`Playing random pick: ${tracks[idx].title}`);
+  };
+
+  const handleShareTrack = () => {
+    const txt = currentTrack
+      ? `${currentTrack.title} — ${currentTrack.artist} · Listening on Vs Music`
+      : `Listen on Vs Music — ${window.location.href}`;
+    if (navigator.share) {
+      navigator.share({ title: 'Vs Music', text: txt, url: window.location.href }).catch(() => {});
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(txt).then(() => notify('Link copied to clipboard.'));
+    }
+  };
+
+  const cycleSpeed = () => {
+    const steps = [0.75, 1, 1.15, 1.25, 1.5, 2];
+    setSlowedMode(false);
+    setPlaybackRate((prev) => steps[(steps.indexOf(prev) + 1) % steps.length]);
+  };
+
+  const cycleSleepTimer = () => {
+    if (!sleepEndAt) {
+      setSleepEndAt(Date.now() + 15 * 60000);
+      notify('Sleep timer set for 15 minutes.');
+    } else if (sleepMinutesLeft && sleepMinutesLeft <= 15) {
+      setSleepEndAt(Date.now() + 30 * 60000);
+      notify('Sleep timer set for 30 minutes.');
+    } else if (sleepMinutesLeft && sleepMinutesLeft <= 30) {
+      setSleepEndAt(Date.now() + 60 * 60000);
+      notify('Sleep timer set for 60 minutes.');
+    } else {
+      setSleepEndAt(null);
+      notify('Sleep timer turned off.');
+    }
+  };
+
+  const cycleABLoop = () => {
+    if (abLoop.a === null) {
+      setAbLoop({ a: currentTime, b: null });
+      notify(`Loop point A set at ${formatTime(currentTime)}`);
+    } else if (abLoop.b === null) {
+      if (currentTime > abLoop.a + 1) {
+        setAbLoop({ a: abLoop.a, b: currentTime });
+        notify(`Looping ${formatTime(abLoop.a)} – ${formatTime(currentTime)}`);
+      } else {
+        setAbLoop({ a: null, b: null });
+      }
+    } else {
+      setAbLoop({ a: null, b: null });
+      notify('A-B loop cleared.');
+    }
+  };
+
+  const searchSuggestions = useMemo(() => {
+    const clean = searchInput.trim().toLowerCase();
+    if (!clean) return [];
+    return Array.from(
+      new Set([...searchHistory, ...SUGGEST_SEEDS, ...tracks.slice(0, 15).map((t) => t.title)])
+    )
+      .filter((item) => item.toLowerCase().includes(clean))
+      .slice(0, 6);
+  }, [searchHistory, searchInput, tracks]);
+
+  const navItems: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'music', label: 'Music', icon: Disc3 },
+    { id: 'videos', label: 'Videos', icon: Video },
+    { id: 'movies', label: 'Movies', icon: Clapperboard },
+    { id: 'offline', label: 'Offline', icon: Library },
+    { id: 'playlists', label: 'Playlists', icon: ListMusic },
+  ];
+
+  return (
+    <div className="min-h-screen flex flex-col md:flex-row relative">
+      {/* Ambient Theme Backdrop */}
+      <div className="vs-ambient-canvas" aria-hidden="true" />
+
+      {/* Hidden Master Audio Element */}
+      <audio ref={audioRef} preload="metadata" playsInline className="hidden" />
+
+      {/* Desktop Left Sidebar Rail */}
+      <aside
+        className="hidden md:flex md:flex-col w-[236px] shrink-0 fixed top-0 left-0 bottom-[80px] z-30 vs-chrome p-4"
+        style={{
+          borderRight: '1px solid var(--vs-border)',
+          bottom: currentTrack ? '80px' : '0px',
+        }}
+      >
+        {/* Brand */}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('music');
+            refreshMixedFeed();
+          }}
+          className="flex items-center gap-2.5 px-2 py-2 text-left focus:outline-none"
+        >
+          <img
+            src={ASSETS.appIcon}
+            alt="Vs Music icon"
+            className="w-10 h-10 rounded-xl object-cover shrink-0 shadow-md"
+          />
+          <div className="min-w-0 leading-tight">
+            <span className="block text-lg font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--vs-text)' }}>
+              Vs Music
+            </span>
+            <span className="block text-[10px] font-semibold tracking-wide" style={{ color: '#fbbf24' }}>
+              Christmas Edition
+            </span>
+          </div>
+        </button>
+
+        {/* Primary Nav */}
+        <nav className="mt-6 space-y-1" aria-label="Primary navigation">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap"
+                style={{
+                  backgroundColor: active ? 'var(--vs-accent-soft)' : 'transparent',
+                  color: active ? 'var(--vs-accent)' : 'var(--vs-text-secondary)',
+                }}
+              >
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Languages Section */}
+        <div className="mt-7 pt-5 flex-1 overflow-y-auto vs-scroll" style={{ borderTop: '1px solid var(--vs-border)' }}>
+          <p className="px-3 text-xs font-semibold mb-2" style={{ color: 'var(--vs-muted)' }}>
+            Languages
+          </p>
+          <div className="space-y-0.5">
+            {LANGUAGE_SHELVES.map((shelf) => {
+              const active = activeTab === 'music' && activeLang === shelf.id;
+              return (
+                <button
+                  key={shelf.id}
+                  type="button"
+                  onClick={() => selectLanguageShelf(shelf.id)}
+                  className="w-full text-left px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors truncate"
+                  style={{
+                    color: active ? 'var(--vs-accent)' : 'var(--vs-muted)',
+                    backgroundColor: active ? 'var(--vs-accent-soft)' : 'transparent',
+                  }}
+                >
+                  {shelf.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Studio Utilities */}
+          <p className="px-3 text-xs font-semibold mt-6 mb-2" style={{ color: 'var(--vs-muted)' }}>
+            Studio
+          </p>
+          <div className="space-y-0.5">
+            {[
+              { label: 'Equalizer & Ambient', icon: SlidersHorizontal, onClick: () => setEqModalOpen(true) },
+              { label: 'Themes', icon: Palette, onClick: () => setThemeModalOpen(true) },
+              { label: 'Listening Recap', icon: BarChart3, onClick: () => setStatsModalOpen(true) },
+              { label: 'API Sources', icon: Server, onClick: () => setApiModalOpen(true) },
+            ].map((tool) => {
+              const Icon = tool.icon;
+              return (
+                <button
+                  key={tool.label}
+                  type="button"
+                  onClick={tool.onClick}
+                  className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors hover:bg-white/5 whitespace-nowrap"
+                  style={{ color: 'var(--vs-muted)' }}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tool.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Admin Card */}
+        <button
+          type="button"
+          onClick={() => setCreatorModalOpen(true)}
+          className="mt-4 pt-3 flex items-center gap-2.5 text-left focus:outline-none hover:opacity-90"
+          style={{ borderTop: '1px solid var(--vs-border)' }}
+        >
+          <img
+            src={ASSETS.creatorAvatar}
+            alt={CREATOR_INFO.name}
+            className="w-9 h-9 rounded-full object-cover object-top shrink-0"
+            style={{ border: '1.5px solid var(--vs-accent)' }}
+          />
+          <div className="min-w-0">
+            <div className="text-xs font-bold truncate" style={{ color: 'var(--vs-text)' }}>
+              {CREATOR_INFO.name}
+            </div>
+            <div className="text-[11px] truncate" style={{ color: 'var(--vs-muted)' }}>
+              Admin · About
+            </div>
+          </div>
+        </button>
+      </aside>
+
+      {/* Main Content Stage */}
+      <div
+        className="flex-1 flex flex-col min-w-0 md:pl-[236px]"
+        style={{
+          paddingRight: rightPanelOpen ? undefined : undefined,
+        }}
+      >
+        {/* Top Admin Header Strip */}
+        <div
+          className="px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3 vs-chrome"
+          style={{ borderBottom: '1px solid var(--vs-border)' }}
+        >
+          <button
+            type="button"
+            onClick={() => setCreatorModalOpen(true)}
+            className="flex items-center gap-3 text-left focus:outline-none group min-w-0"
+          >
+            <img
+              src={ASSETS.creatorAvatar}
+              alt={`Admin ${CREATOR_INFO.name}`}
+              className="w-10 h-10 rounded-full object-cover object-top shrink-0 shadow-sm"
+              style={{ border: '2px solid var(--vs-accent)' }}
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="text-[11px] font-medium" style={{ color: 'var(--vs-accent)' }}>
+                Admin
+              </div>
+              <div
+                className="text-sm sm:text-base font-bold tracking-tight truncate group-hover:underline"
+                style={{ color: 'var(--vs-text)' }}
+              >
+                {CREATOR_INFO.name}
+              </div>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={CREATOR_INFO.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+              style={{ backgroundColor: '#25D366', color: '#04190c' }}
+            >
+              WhatsApp
+            </a>
+            <a
+              href={CREATOR_INFO.instagramUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap vs-surface vs-surface-hover"
+              style={{ color: 'var(--vs-text)' }}
+            >
+              Instagram
+            </a>
+          </div>
+        </div>
+
+        {/* Top Bar (Search & Quick Actions) */}
+        <header
+          className="sticky top-0 z-20 px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 vs-chrome"
+          style={{ borderBottom: '1px solid var(--vs-border)' }}
+        >
+          {/* Mobile Brand Mark */}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('music');
+              refreshMixedFeed();
+            }}
+            className="md:hidden flex items-center gap-2 shrink-0"
+          >
+            <img
+              src={ASSETS.appIcon}
+              alt="Vs Music icon"
+              className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm"
+            />
+            <div className="text-left leading-tight">
+              <span className="block font-bold text-base tracking-tight whitespace-nowrap" style={{ color: 'var(--vs-text)' }}>
+                Vs Music
+              </span>
+              <span className="block text-[9.5px] font-semibold" style={{ color: '#fbbf24' }}>
+                Christmas Edition
+              </span>
+            </div>
+          </button>
+
+          {/* Search Bar (Desktop always visible) */}
+          <div className="hidden sm:block relative flex-1 max-w-xl">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runSearch(searchInput);
+              }}
+              className="relative flex items-center"
+            >
+              <Search
+                className="w-4 h-4 absolute left-3.5 pointer-events-none"
+                style={{ color: 'var(--vs-muted)' }}
+              />
+              <input
+                type="text"
+                value={searchInput}
+                onFocus={() => setShowSuggest(true)}
+                onBlur={() => window.setTimeout(() => setShowSuggest(false), 160)}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setShowSuggest(true);
+                }}
+                placeholder="Search songs, artists, albums, or moods..."
+                className="w-full pl-10 pr-20 py-2 rounded-full text-sm vs-surface focus:outline-none"
+                style={{ color: 'var(--vs-text)' }}
+              />
+              <div className="absolute right-1.5 flex items-center gap-1">
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('');
+                      refreshMixedFeed();
+                    }}
+                    className="p-1.5 rounded-full hover:bg-white/10"
+                    style={{ color: 'var(--vs-muted)' }}
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleStartVoiceSearch}
+                  className="p-1.5 rounded-full hover:bg-white/10"
+                  style={{ color: 'var(--vs-muted)' }}
+                  aria-label="Voice search"
+                  title="Voice search"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </form>
+
+            {showSuggest && searchSuggestions.length > 0 && (
+              <div
+                className="absolute left-0 right-0 mt-1.5 rounded-xl overflow-hidden shadow-2xl z-30"
+                style={{
+                  backgroundColor: 'var(--vs-surface-solid)',
+                  border: '1px solid var(--vs-border-strong)',
+                }}
+              >
+                {searchSuggestions.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    onMouseDown={() => {
+                      setSearchInput(item);
+                      runSearch(item);
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-2.5 hover:bg-white/5"
+                    style={{ color: 'var(--vs-text-secondary)' }}
+                  >
+                    <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--vs-muted)' }} />
+                    <span className="truncate">{item}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right Header Controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setEqModalOpen(true)}
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-white/5"
+              style={{ color: ambientMode !== 'off' ? 'var(--vs-accent)' : 'var(--vs-text-secondary)' }}
+              aria-label="Equalizer and sound"
+              title="Equalizer & Ambient"
+            >
+              <SlidersHorizontal className="w-[18px] h-[18px]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setThemeModalOpen(true)}
+              className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-white/5"
+              style={{ color: 'var(--vs-text-secondary)' }}
+              aria-label="Change theme"
+              title="Themes"
+            >
+              <Palette className="w-[18px] h-[18px]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('playlists')}
+              className="md:hidden min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg hover:bg-white/5"
+              style={{ color: activeTab === 'playlists' ? 'var(--vs-accent)' : 'var(--vs-text-secondary)' }}
+              aria-label="Playlists"
+            >
+              <ListMusic className="w-[18px] h-[18px]" />
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Stage Body */}
+        <main
+          className={`flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 ${
+            currentTrack ? 'pb-40 md:pb-28' : 'pb-24 md:pb-12'
+          }`}
+        >
+          {/* Mobile Search Bar */}
+          {activeTab === 'music' && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runSearch(searchInput);
+              }}
+              className="sm:hidden mb-4 flex gap-2"
+            >
+              <div className="relative flex-1">
+                <Search
+                  className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  style={{ color: 'var(--vs-muted)' }}
+                />
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Search songs or artists..."
+                  className="w-full pl-10 pr-10 py-2.5 rounded-xl text-sm vs-surface focus:outline-none"
+                  style={{ color: 'var(--vs-text)' }}
+                />
+                <button
+                  type="button"
+                  onClick={handleStartVoiceSearch}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5"
+                  style={{ color: 'var(--vs-muted)' }}
+                  aria-label="Voice search"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="submit"
+                className="px-4 py-2.5 rounded-xl text-sm font-semibold shrink-0"
+                style={{ backgroundColor: 'var(--vs-accent)', color: 'var(--vs-accent-ink)' }}
+              >
+                Go
+              </button>
+            </form>
+          )}
+
+          {activeTab === 'music' && (
+            <div className="space-y-7">
+              {/* Editorial Hero Spotlight */}
+              <section className="relative rounded-2xl overflow-hidden min-h-[210px] sm:min-h-[250px] flex items-end">
+                <img
+                  src={ASSETS.heroBanner}
+                  alt="Private listening studio"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/50 to-black/15" />
+                <div className="relative z-10 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-5 w-full">
+                  <div className="max-w-xl">
+                    <p className="text-xs font-medium text-white/75">
+                      Curated by {CREATOR_INFO.name} · {quality} kbps Stream
+                    </p>
+                    <h1
+                      className="text-2xl sm:text-4xl font-bold text-white tracking-tight mt-1.5 leading-tight"
+                      style={{ textWrap: 'balance' }}
+                    >
+                      Every sound, tuned for the moment.
+                    </h1>
+                    <p className="text-sm text-white/75 mt-2 hidden sm:block">
+                      Hindi, Punjabi, Haryanvi, Bhojpuri, English, and Bhajan streaming with synced lyrics, 5-band equalizer, and offline storage.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={tracks.length === 0}
+                      onClick={() => playFromList(tracks, 0)}
+                      className="px-5 py-2.5 rounded-full text-sm font-semibold flex items-center gap-2 transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 whitespace-nowrap"
+                      style={{ backgroundColor: 'var(--vs-accent)', color: 'var(--vs-accent-ink)' }}
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      Play Mix
+                    </button>
+                    <button
+                      type="button"
+                      disabled={tracks.length === 0}
+                      onClick={handleSurpriseMe}
+                      className="px-4 py-2.5 rounded-full text-sm font-semibold flex items-center gap-2 bg-white/12 text-white hover:bg-white/20 backdrop-blur-sm transition-colors disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Shuffle className="w-4 h-4" />
+                      Surprise Me
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {/* Pinned Track Quick Dock */}
+              {pinnedTrack && (
+                <div
+                  className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl vs-surface"
+                  style={{ borderColor: 'var(--vs-accent)' }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => playFromList([pinnedTrack, ...tracks.filter((t) => t.id !== pinnedTrack.id)], 0)}
+                    className="flex items-center gap-3 flex-1 min-w-0 text-left"
+                  >
+                    <Pin className="w-4 h-4 shrink-0" style={{ color: 'var(--vs-accent)' }} />
+                    <Artwork src={pinnedTrack.artwork} alt={pinnedTrack.title} className="w-10 h-10 rounded-md" />
+                    <div className="min-w-0">
+                      <div className="text-xs" style={{ color: 'var(--vs-accent)' }}>
+                        Pinned Track
+                      </div>
+                      <div className="text-sm font-semibold truncate" style={{ color: 'var(--vs-text)' }}>
+                        {pinnedTrack.title} · <span className="font-normal" style={{ color: 'var(--vs-muted)' }}>{pinnedTrack.artist}</span>
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPinnedTrack(null)}
+                    className="p-2 rounded-lg hover:bg-white/10"
+                    style={{ color: 'var(--vs-muted)' }}
+                    aria-label="Unpin track"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Language & Quick Artist Filter Row */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {LANGUAGE_SHELVES.map((shelf) => {
+                    const active = activeLang === shelf.id;
+                    return (
+                      <button
+                        key={shelf.id}
+                        type="button"
+                        onClick={() => selectLanguageShelf(shelf.id)}
+                        className="px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0"
+                        style={{
+                          background: active
+                            ? 'linear-gradient(135deg, var(--vs-accent), var(--vs-accent-2))'
+                            : 'var(--vs-surface)',
+                          color: active ? 'var(--vs-accent-ink)' : 'var(--vs-text-secondary)',
+                          border: active
+                            ? '1px solid rgba(255,255,255,0.28)'
+                            : '1px solid var(--vs-border)',
+                          boxShadow: active ? '0 4px 14px var(--vs-glow-1)' : undefined,
+                        }}
+                      >
+                        {shelf.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  {QUICK_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => {
+                        setSearchInput(chip);
+                        runSearch(chip, chip);
+                      }}
+                      className="px-3.5 py-1.5 rounded-full text-xs font-medium vs-glass-btn whitespace-nowrap shrink-0"
+                      style={{ color: 'var(--vs-text-secondary)' }}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Glass Quick Action & Utility Row */}
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (currentTrack) {
+                      setPinnedTrack(currentTrack);
+                      notify(`Pinned: ${currentTrack.title}`);
+                    } else {
+                      notify('Play a song first to pin it.');
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 vs-glass-btn whitespace-nowrap shrink-0"
+                  style={{ color: 'var(--vs-text)' }}
+                >
+                  <Pin className="w-3.5 h-3.5" style={{ color: 'var(--vs-accent)' }} />
+                  Pin Current
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setApiModalOpen(true)}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 vs-glass-btn whitespace-nowrap shrink-0"
+                  style={{ color: '#fbbf24' }}
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  APIs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatsModalOpen(true)}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 vs-glass-btn whitespace-nowrap shrink-0"
+                  style={{ color: 'var(--vs-text)' }}
+                >
+                  <BarChart3 className="w-3.5 h-3.5" style={{ color: 'var(--vs-accent-2)' }} />
+                  My Recap
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEqModalOpen(true)}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 vs-glass-btn whitespace-nowrap shrink-0"
+                  style={{ color: 'var(--vs-text)' }}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Equalizer
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleSleepTimer}
+                  className="px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 vs-glass-btn whitespace-nowrap shrink-0"
+                  style={{ color: sleepMinutesLeft !== null ? 'var(--vs-accent)' : 'var(--vs-text)' }}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  {sleepMinutesLeft !== null ? `Sleep: ${sleepMinutesLeft}m` : 'Sleep Timer'}
+                </button>
+              </div>
+
+              {/* Quick Moods Glass Cards */}
+              <section className="space-y-3">
+                <h2 className="text-base font-bold tracking-tight" style={{ color: 'var(--vs-text)' }}>
+                  Quick Moods
+                </h2>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                  {[
+                    { label: 'Romantic', query: 'Hindi Romantic Hits', icon: Heart, tint: '#ff4d8d' },
+                    { label: 'Party', query: 'Bollywood Punjabi Party Songs', icon: Flame, tint: '#fb923c' },
+                    { label: 'Workout', query: 'High Energy Gym Punjabi Hindi', icon: Dumbbell, tint: '#fbbf24' },
+                    { label: 'Sad', query: 'Arijit Singh Sad Songs', icon: CloudRain, tint: '#38bdf8' },
+                    { label: 'Chill', query: 'Lo-Fi Bollywood Chill', icon: Music, tint: '#a78bfa' },
+                    { label: 'Bhakti', query: 'Hanuman Chalisa Hindi Bhajan', icon: Moon, tint: '#34d399' },
+                  ].map((mood) => {
+                    const Icon = mood.icon;
+                    return (
+                      <button
+                        key={mood.label}
+                        type="button"
+                        onClick={() => {
+                          setSearchInput(mood.query);
+                          runSearch(mood.query, `${mood.label} Mix`);
+                        }}
+                        className="py-4 px-2 rounded-2xl vs-surface vs-surface-hover flex flex-col items-center justify-center gap-2 transition-transform active:scale-95"
+                      >
+                        <Icon className="w-5 h-5" style={{ color: mood.tint }} />
+                        <span className="text-xs font-semibold whitespace-nowrap" style={{ color: 'var(--vs-text)' }}>
+                          {mood.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Frosted Stats & Offline Storage Strip + Ambient Sound Controls */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <div className="px-4 py-3 rounded-2xl vs-surface flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 tabular-nums">
+                    <HardDrive className="w-3.5 h-3.5" style={{ color: 'var(--vs-muted)' }} />
+                    <span style={{ color: 'var(--vs-muted)' }}>Offline:</span>
+                    <span className="font-bold" style={{ color: 'var(--vs-accent)' }}>
+                      {formatBytes(offlineRecords.reduce((acc, r) => acc + (r.sizeBytes || 0), 0))}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 tabular-nums">
+                    <span style={{ color: 'var(--vs-muted)' }}>
+                      Played: <strong style={{ color: 'var(--vs-text)' }}>{stats.totalPlays}</strong>
+                    </span>
+                    <span style={{ color: 'var(--vs-muted)' }}>
+                      Time: <strong style={{ color: 'var(--vs-text)' }}>{Math.round(stats.totalMinutes)}m</strong>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="px-4 py-2.5 rounded-2xl vs-surface flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+                  <span className="text-xs font-semibold whitespace-nowrap shrink-0 mr-1" style={{ color: 'var(--vs-muted)' }}>
+                    Ambient Mix
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {(
+                      [
+                        { id: 'rain', label: 'Rain', icon: CloudRain },
+                        { id: 'wind', label: 'Wind', icon: Wind },
+                        { id: 'lofi', label: 'Lo-Fi', icon: Flame },
+                        { id: 'off', label: 'Stop', icon: Square },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = ambientMode === opt.id && opt.id !== 'off';
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setAmbientMode(opt.id);
+                            audioEngine.setAmbient(opt.id);
+                            notify(opt.id === 'off' ? 'Ambient sound stopped.' : `Ambient ${opt.label} playing.`);
+                          }}
+                          className="px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1 transition-all whitespace-nowrap"
+                          style={{
+                            backgroundColor: active ? 'var(--vs-accent)' : 'rgba(255,255,255,0.06)',
+                            color: active ? 'var(--vs-accent-ink)' : 'var(--vs-text-secondary)',
+                            border: '1px solid var(--vs-border)',
+                          }}
+                        >
+                          <Icon className="w-3 h-3" />
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Recently Played Shelf */}
+              {recentTracks.length > 0 && (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-lg font-bold tracking-tight" style={{ color: 'var(--vs-text)' }}>
+                      Recently Played
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setRecentTracks([])}
+                      className="text-xs font-medium hover:underline"
+                      style={{ color: 'var(--vs-muted)' }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
+                    {recentTracks.slice(0, 10).map((item, idx) => (
+                      <button
+                        key={`${item.id}-${idx}`}
+                        type="button"
+                        onClick={() => playFromList(recentTracks, idx)}
+                        className="group w-[140px] shrink-0 text-left focus:outline-none"
+                      >
+                        <Artwork
+                          src={item.artwork}
+                          alt={item.title}
+                          isPlaying={currentTrack?.id === item.id && isPlaying}
+                          showEqOverlay={currentTrack?.id === item.id}
+                          className="w-[140px] h-[140px] rounded-xl shadow-md"
+                        />
+                        <div className="text-[13px] font-semibold truncate mt-2 group-hover:underline" style={{ color: 'var(--vs-text)' }}>
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] truncate" style={{ color: 'var(--vs-muted)' }}>
+                          {item.artist}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Primary Tracks Feed */}
+              <section className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-xl font-bold tracking-tight" style={{ color: 'var(--vs-text)' }}>
+                      {feedTitle}
+                    </h2>
+                    <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--vs-muted)' }}>
+                      {feedLoading ? 'Loading tracks...' : `${tracks.length} tracks ready to play`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {sleepMinutesLeft !== null && (
+                      <span className="text-xs font-mono-tabular flex items-center gap-1" style={{ color: 'var(--vs-accent)' }}>
+                        <Moon className="w-3.5 h-3.5" />
+                        {sleepMinutesLeft}m
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => (searchInput ? runSearch(searchInput) : refreshMixedFeed())}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 vs-surface vs-surface-hover whitespace-nowrap"
+                      style={{ color: 'var(--vs-text-secondary)' }}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${feedLoading ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </button>
+                  </div>
+                </div>
+
+                {feedLoading ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {Array.from({ length: 10 }).map((_, i) => (
+                      <div key={i} className="flex items-center gap-3 p-2.5 rounded-xl vs-surface animate-pulse">
+                        <div className="w-12 h-12 rounded-lg bg-white/10 shrink-0" />
+                        <div className="flex-1 space-y-2">
+                          <div className="h-3.5 w-2/3 rounded bg-white/10" />
+                          <div className="h-3 w-1/3 rounded bg-white/5" />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : tracks.length === 0 ? (
+                  <div className="py-16 text-center rounded-2xl vs-surface space-y-3">
+                    <p className="text-sm font-semibold" style={{ color: 'var(--vs-text-secondary)' }}>
+                      No tracks matched your query.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={refreshMixedFeed}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold"
+                      style={{ backgroundColor: 'var(--vs-accent)', color: 'var(--vs-accent-ink)' }}
+                    >
+                      Load Trending Mix
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {tracks.map((track, idx) => {
+                      const isCurrent = currentTrack?.id === track.id;
+                      const isLiked = likedIds.has(track.id);
+                      const isSaved = offlineIds.has(track.id);
+                      return (
+                        <div
+                          key={track.id}
+                          className="vs-list-item vs-surface vs-surface-hover group flex items-center gap-3 p-2.5 rounded-xl"
+                          style={{
+                            background: isCurrent ? 'var(--vs-accent-soft)' : undefined,
+                            borderColor: isCurrent ? 'var(--vs-accent)' : undefined,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => playFromList(tracks, idx)}
+                            className="flex items-center gap-3 flex-1 min-w-0 text-left focus:outline-none"
+                          >
+                            <Artwork
+                              src={track.artwork}
+                              alt={track.title}
+                              isPlaying={isCurrent && isPlaying}
+                              showEqOverlay={isCurrent}
+                              className="w-12 h-12 rounded-lg"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div
+                                className="text-sm font-semibold truncate leading-snug"
+                                style={{ color: isCurrent ? 'var(--vs-accent)' : 'var(--vs-text)' }}
+                              >
+                                {track.title}
+                              </div>
+                              <div className="text-xs truncate mt-0.5 tabular-nums" style={{ color: 'var(--vs-muted)' }}>
+                                {track.artist}
+                                {track.year ? ` · ${track.year}` : ''}
+                                {track.duration > 0 ? ` · ${formatTime(track.duration)}` : ''}
+                              </div>
+                            </div>
+                          </button>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => toggleLike(track)}
+                              className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg hover:bg-white/10 transition-colors"
+                              style={{ color: isLiked ? 'var(--vs-accent)' : 'var(--vs-muted)' }}
+                              aria-label={isLiked ? 'Unlike' : 'Like'}
+                            >
+                              <Heart className="w-4 h-4" fill={isLiked ? 'currentColor' : 'none'} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPlaylistTarget(track)}
+                              className="hidden sm:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-lg hover:bg-white/10 transition-colors"
+                              style={{ color: 'var(--vs-muted)' }}
+                              aria-label="Add to playlist"
+                              title="Add to playlist"
+                            >
+                              <FolderPlus className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveOffline(track)}
+                              className="hidden sm:flex min-w-[36px] min-h-[36px] items-center justify-center rounded-lg hover:bg-white/10 transition-colors"
+                              style={{ color: isSaved ? 'var(--vs-accent)' : 'var(--vs-muted)' }}
+                              aria-label="Save offline"
+                              title={isSaved ? 'Saved offline' : 'Save offline'}
+                            >
+                              <Download className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
+
+          {activeTab === 'videos' && (
+            <VideosView
+              apiSources={apiSources}
+              onSaveLocalVideo={(file) => {
+                saveLocalFileToOffline(file, 'video', ASSETS.videoBanner).then((rec) => {
+                  setOfflineRecords((prev) => [rec, ...prev]);
+                  notify('Video saved to Offline Library.');
+                });
+              }}
+              onNotify={notify}
+              onPauseAudio={() => {
+                audioRef.current?.pause();
+                setIsPlaying(false);
+              }}
+            />
+          )}
+
+          {activeTab === 'movies' && (
+            <MoviesView
+              movieMeta={movieMeta}
+              onUpdateMeta={(id, patch) => {
+                setMovieMeta((prev) => ({
+                  ...prev,
+                  [id]: {
+                    status: patch.status ?? prev[id]?.status ?? 'none',
+                    rating: patch.rating ?? prev[id]?.rating ?? 0,
+                  },
+                }));
+              }}
+              onImportMeta={(imported) => setMovieMeta((prev) => ({ ...prev, ...imported }))}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'offline' && (
+            <OfflineView
+              records={offlineRecords}
+              currentTrackId={currentTrack?.id}
+              isPlaying={isPlaying}
+              onPlayAudio={playOfflineRecord}
+              onDelete={handleDeleteOffline}
+              onAddLocalFiles={handleAddLocalFiles}
+            />
+          )}
+
+          {activeTab === 'playlists' && (
+            <PlaylistsView
+              likedTracks={likedTracks}
+              playlists={playlists}
+              currentTrackId={currentTrack?.id}
+              isPlaying={isPlaying}
+              onPlayQueue={playFromList}
+              onCreatePlaylist={(name) => {
+                setPlaylists((prev) => (prev[name] ? prev : { ...prev, [name]: [] }));
+                notify(`Playlist “${name}” created.`);
+              }}
+              onDeletePlaylist={(name) => {
+                setPlaylists((prev) => {
+                  const next = { ...prev };
+                  delete next[name];
+                  return next;
+                });
+                notify(`Deleted “${name}”.`);
+              }}
+              onRemoveTrackFromPlaylist={(plName, trackId) => {
+                setPlaylists((prev) => ({
+                  ...prev,
+                  [plName]: (prev[plName] || []).filter((t) => t.id !== trackId),
+                }));
+              }}
+              onImportPlaylists={(imported) => setPlaylists((prev) => ({ ...prev, ...imported }))}
+              onToggleLike={toggleLike}
+              onNotify={notify}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] grid grid-cols-4 items-center vs-chrome px-2"
+        style={{ borderTop: '1px solid var(--vs-border)' }}
+        aria-label="Mobile navigation"
+      >
+        {navItems.slice(0, 4).map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className="flex flex-col items-center justify-center gap-0.5 min-h-[48px] focus:outline-none"
+              style={{ color: active ? 'var(--vs-accent)' : 'var(--vs-muted)' }}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[10px] font-semibold tracking-tight">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Bottom Persistent Player (Desktop bar + Mobile mini player) */}
+      <BottomPlayer
+        track={currentTrack}
+        isPlaying={isPlaying}
+        isLoading={isAudioLoading}
+        currentTime={currentTime}
+        duration={duration}
+        volume={volume}
+        isMuted={isMuted}
+        shuffle={shuffle}
+        repeat={repeat}
+        isLiked={currentTrack ? likedIds.has(currentTrack.id) : false}
+        rightPanelOpen={rightPanelOpen}
+        onTogglePlay={togglePlay}
+        onNext={handleNext}
+        onPrev={handlePrev}
+        onSeek={(time) => {
+          if (audioRef.current) audioRef.current.currentTime = time;
+          setCurrentTime(time);
+        }}
+        onVolumeChange={(v) => {
+          setVolume(v);
+          if (v > 0 && isMuted) setIsMuted(false);
+        }}
+        onToggleMute={() => setIsMuted((m) => !m)}
+        onToggleShuffle={() => setShuffle((s) => !s)}
+        onCycleRepeat={() =>
+          setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
+        }
+        onToggleLike={() => currentTrack && toggleLike(currentTrack)}
+        onOpenFullPlayer={() => setFullPlayerOpen(true)}
+        onToggleRightPanel={() => {
+          setRightPanelTab('queue');
+          setRightPanelOpen((o) => !o);
+        }}
+        onOpenEQ={() => setEqModalOpen(true)}
+        onOpenCarMode={() => setCarModeOpen(true)}
+      />
+
+      {/* Right Queue / Lyrics Drawer */}
+      <QueueLyricsDrawer
+        isOpen={rightPanelOpen}
+        initialTab={rightPanelTab}
+        queue={queue}
+        currentIndex={currentIndex}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        lyrics={lyrics}
+        lyricsLoading={lyricsLoading}
+        lyricsOffset={lyricsOffset}
+        onChangeLyricsOffset={(d) => setLyricsOffset((o) => Math.round((o + d) * 10) / 10)}
+        onSeek={(time) => {
+          if (audioRef.current) audioRef.current.currentTime = time;
+          setCurrentTime(time);
+        }}
+        onPlayIndex={(idx) => playFromList(queue, idx)}
+        onMoveItem={(from, to) => {
+          if (to < 0 || to >= queue.length) return;
+          setQueue((prev) => {
+            const copy = [...prev];
+            const [moved] = copy.splice(from, 1);
+            copy.splice(to, 0, moved);
+            return copy;
+          });
+          if (from === currentIndex) setCurrentIndex(to);
+          else if (from < currentIndex && to >= currentIndex) setCurrentIndex((i) => i - 1);
+          else if (from > currentIndex && to <= currentIndex) setCurrentIndex((i) => i + 1);
+        }}
+        onRemoveItem={(idx) => {
+          setQueue((prev) => prev.filter((_, i) => i !== idx));
+          if (idx < currentIndex) setCurrentIndex((i) => i - 1);
+        }}
+        onClose={() => setRightPanelOpen(false)}
+      />
+
+      {/* Full Screen Player Modal */}
+      <FullPlayerModal
+        isOpen={fullPlayerOpen}
+        track={currentTrack}
+        theme={theme}
+        isPlaying={isPlaying}
+        isLoading={isAudioLoading}
+        currentTime={currentTime}
+        duration={duration}
+        shuffle={shuffle}
+        repeat={repeat}
+        isLiked={currentTrack ? likedIds.has(currentTrack.id) : false}
+        isOfflineSaved={currentTrack ? offlineIds.has(currentTrack.id) : false}
+        isPinned={currentTrack ? pinnedTrack?.id === currentTrack.id : false}
+        playbackRate={slowedMode ? 0.85 : playbackRate}
+        is8D={is8D}
+        slowedMode={slowedMode}
+        sleepMinutesLeft={sleepMinutesLeft}
+        abLoop={abLoop}
+        lyrics={lyrics}
+        lyricsLoading={lyricsLoading}
+        lyricsOffset={lyricsOffset}
+        songNote={currentTrack ? songNotes[currentTrack.id] || '' : ''}
+        onSaveSongNote={(note) => {
+          if (!currentTrack) return;
+          setSongNotes((prev) => ({ ...prev, [currentTrack.id]: note }));
+          notify('Note saved.');
+        }}
+        onChangeLyricsOffset={(d) => setLyricsOffset((o) => Math.round((o + d) * 10) / 10)}
+        onClose={() => setFullPlayerOpen(false)}
+        onTogglePlay={togglePlay}
+        onNext={handleNext}
+        onPrev={handlePrev}
+        onSeek={(time) => {
+          if (audioRef.current) audioRef.current.currentTime = time;
+          setCurrentTime(time);
+        }}
+        onToggleShuffle={() => setShuffle((s) => !s)}
+        onCycleRepeat={() =>
+          setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
+        }
+        onToggleLike={() => currentTrack && toggleLike(currentTrack)}
+        onSaveOffline={() => currentTrack && handleSaveOffline(currentTrack)}
+        onAddToPlaylist={() => currentTrack && setPlaylistTarget(currentTrack)}
+        onTogglePin={() => {
+          if (!currentTrack) return;
+          if (pinnedTrack?.id === currentTrack.id) {
+            setPinnedTrack(null);
+            notify('Track unpinned.');
+          } else {
+            setPinnedTrack(currentTrack);
+            notify('Track pinned to top.');
+          }
+        }}
+        onShare={handleShareTrack}
+        onOpenQR={() => setPosterModalOpen(true)}
+        onOpenEQ={() => setEqModalOpen(true)}
+        onCycleSpeed={cycleSpeed}
+        onToggle8D={() => {
+          setIs8D((prev) => {
+            const next = !prev;
+            audioEngine.set8D(next);
+            notify(next ? '8D spatial audio enabled (local tracks).' : '8D audio turned off.');
+            return next;
+          });
+        }}
+        onToggleSlowed={() => setSlowedMode((s) => !s)}
+        onCycleSleepTimer={cycleSleepTimer}
+        onCycleABLoop={cycleABLoop}
+        onStartArtistRadio={() => {
+          if (!currentTrack) return;
+          const artist = currentTrack.artist.split(',')[0].trim();
+          setFullPlayerOpen(false);
+          setSearchInput(artist);
+          runSearch(artist, `${artist} Radio`);
+        }}
+      />
+
+      {/* Studio Modals */}
+      <EqualizerModal
+        isOpen={eqModalOpen}
+        eqGains={eqGains}
+        ambientMode={ambientMode}
+        quality={quality}
+        is8D={is8D}
+        onSetGain={(idx, val) => {
+          setEqGains((prev) => {
+            const next = [...prev] as [number, number, number, number, number];
+            next[idx] = val;
+            return next;
+          });
+        }}
+        onApplyPreset={(gains) => setEqGains([...gains] as [number, number, number, number, number])}
+        onSetAmbient={(mode) => {
+          setAmbientMode(mode);
+          audioEngine.setAmbient(mode);
+          notify(mode === 'off' ? 'Ambient sound off.' : `Ambient ${mode} playing.`);
+        }}
+        onSetQuality={(q) => {
+          setQuality(q);
+          notify(`Preferred quality set to ${q} kbps.`);
+        }}
+        onToggle8D={() => {
+          setIs8D((prev) => {
+            const next = !prev;
+            audioEngine.set8D(next);
+            return next;
+          });
+        }}
+        onClose={() => setEqModalOpen(false)}
+      />
+
+      <ThemeModal
+        isOpen={themeModalOpen}
+        activeThemeId={theme.id}
+        onSelectTheme={(t) => {
+          setThemeId(t.id);
+          notify(`Theme switched to ${t.name}.`);
+        }}
+        onClose={() => setThemeModalOpen(false)}
+      />
+
+      <ApiManagerModal
+        isOpen={apiModalOpen}
+        sources={apiSources}
+        onAddSource={(name, urlTemplate, kind) => {
+          setApiSources((prev) => [
+            ...prev,
+            {
+              id: `custom-${Date.now()}`,
+              name,
+              urlTemplate,
+              kind,
+              enabled: true,
+              isPrimary: false,
+            },
+          ]);
+          notify(`Added API source: ${name}`);
+        }}
+        onToggleSource={(id) => {
+          setApiSources((prev) =>
+            prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
+          );
+        }}
+        onSetPrimary={(id, kind) => {
+          setApiSources((prev) =>
+            prev.map((s) =>
+              s.kind === kind ? { ...s, isPrimary: s.id === id, enabled: s.id === id ? true : s.enabled } : s
+            )
+          );
+        }}
+        onRemoveSource={(id) => {
+          setApiSources((prev) => prev.filter((s) => s.id !== id));
+        }}
+        onResetDefaults={() => {
+          setApiSources(DEFAULT_API_SOURCES);
+          notify('Default streaming APIs restored.');
+        }}
+        onClose={() => setApiModalOpen(false)}
+      />
+
+      <AddToPlaylistModal
+        track={playlistTarget}
+        playlists={playlists}
+        onAdd={(plName, track) => {
+          setPlaylists((prev) => {
+            const existing = prev[plName] || [];
+            if (existing.some((t) => t.id === track.id)) return prev;
+            return { ...prev, [plName]: [...existing, track] };
+          });
+          notify(`Added to “${plName}”.`);
+        }}
+        onCreateAndAdd={(plName, track) => {
+          setPlaylists((prev) => ({
+            ...prev,
+            [plName]: [...(prev[plName] || []).filter((t) => t.id !== track.id), track],
+          }));
+          notify(`Created “${plName}” and added song.`);
+        }}
+        onClose={() => setPlaylistTarget(null)}
+      />
+
+      <CreatorModal isOpen={creatorModalOpen} onClose={() => setCreatorModalOpen(false)} />
+
+      <StatsModal
+        isOpen={statsModalOpen}
+        stats={stats}
+        likedCount={likedTracks.length}
+        offlineCount={offlineRecords.length}
+        onClose={() => setStatsModalOpen(false)}
+      />
+
+      <SharePosterModal
+        isOpen={posterModalOpen}
+        track={currentTrack}
+        theme={theme}
+        onClose={() => setPosterModalOpen(false)}
+        onNotify={notify}
+      />
+
+      <CarModeModal
+        isOpen={carModeOpen}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        onTogglePlay={togglePlay}
+        onNext={handleNext}
+        onPrev={handlePrev}
+        onClose={() => setCarModeOpen(false)}
+      />
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className="fixed top-20 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full text-xs font-semibold shadow-2xl pointer-events-none whitespace-nowrap"
+          style={{
+            backgroundColor: 'var(--vs-surface-solid)',
+            color: 'var(--vs-text)',
+            border: '1px solid var(--vs-border-strong)',
+          }}
+          role="status"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

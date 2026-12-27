@@ -1,0 +1,6 @@
+{
+  "name": "Vs Music",
+  "description": "Stream Hindi, Punjabi, Haryanvi, Bhojpuri, English, and Bhajan music with synced lyrics, 5-band equalizer, ambient soundscapes, music videos, movie watchlist, and offline playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
