@@ -71,6 +71,12 @@ import {
   getAllOfflineTracks,
   saveLocalFileToOffline,
 } from './services/offlineDb';
+import {
+  registerMediaActionHandlers,
+  updateMediaMetadata,
+  updateMediaPlaybackState,
+  updateMediaPositionState,
+} from './services/nativeMediaSession';
 import type {
   AmbientMode,
   ApiSource,
@@ -401,19 +407,9 @@ export default function App() {
         };
       });
 
-      // MediaSession metadata
-      if ('mediaSession' in navigator) {
-        try {
-          navigator.mediaSession.metadata = new MediaMetadata({
-            title: track.title,
-            artist: track.artist,
-            album: track.album || 'Vs Music',
-            artwork: [{ src: track.artwork || ASSETS.defaultCover, sizes: '512x512', type: 'image/jpeg' }],
-          });
-        } catch {
-          // ignore
-        }
-      }
+      // Native Android notification + lock-screen MediaSession metadata
+      updateMediaMetadata(track);
+      updateMediaPlaybackState('playing');
 
       // Fetch synced lyrics in background
       setLyricsLoading(true);
@@ -552,6 +548,42 @@ export default function App() {
     };
   }, [abLoop, currentTrack, fullPlayerOpen, handleNext, notify, queue.length, rightPanelOpen]);
 
+  // Sync notification bar playback state only when track or play/pause changes
+  const lastMediaPosRef = useRef<{ time: number; wall: number; trackId: string | null }>({
+    time: 0,
+    wall: 0,
+    trackId: null,
+  });
+
+  useEffect(() => {
+    if (!currentTrack) {
+      updateMediaPlaybackState('none');
+      lastMediaPosRef.current = { time: 0, wall: 0, trackId: null };
+      return;
+    }
+    updateMediaPlaybackState(isPlaying ? 'playing' : 'paused');
+    if (duration > 0) {
+      const rate = slowedMode ? 0.85 : playbackRate;
+      updateMediaPositionState(duration, currentTime, rate);
+      lastMediaPosRef.current = { time: currentTime, wall: Date.now(), trackId: currentTrack.id };
+    }
+    // Intentionally omit currentTime so state isn't pushed on every tick
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTrack?.id, isPlaying, duration, playbackRate, slowedMode]);
+
+  // Sync position state only when user seeks or playback drifts noticeably from expected progress
+  useEffect(() => {
+    if (!currentTrack || duration <= 0) return;
+    const prev = lastMediaPosRef.current;
+    const rate = slowedMode ? 0.85 : playbackRate;
+    const elapsedSec = prev.wall > 0 && isPlaying ? ((Date.now() - prev.wall) / 1000) * rate : 0;
+    const expected = prev.time + elapsedSec;
+    if (prev.trackId !== currentTrack.id || Math.abs(currentTime - expected) > 2.0) {
+      updateMediaPositionState(duration, currentTime, rate);
+      lastMediaPosRef.current = { time: currentTime, wall: Date.now(), trackId: currentTrack.id };
+    }
+  }, [currentTrack, duration, currentTime, isPlaying, playbackRate, slowedMode]);
+
   // Sync volume & playback rate
   useEffect(() => {
     if (audioRef.current) {
@@ -609,18 +641,60 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [currentTrack, duration, togglePlay]);
 
-  // MediaSession hardware controls
+  // Native Android notification + lock-screen + Bluetooth headset controls (registered once via ref)
+  const mediaHandlersRef = useRef({
+    onNext: handleNext,
+    onPrev: handlePrev,
+    duration: duration,
+    rate: slowedMode ? 0.85 : playbackRate,
+  });
+
   useEffect(() => {
-    if (!('mediaSession' in navigator)) return;
-    try {
-      navigator.mediaSession.setActionHandler('play', togglePlay);
-      navigator.mediaSession.setActionHandler('pause', togglePlay);
-      navigator.mediaSession.setActionHandler('nexttrack', handleNext);
-      navigator.mediaSession.setActionHandler('previoustrack', handlePrev);
-    } catch {
-      // ignore unsupported
-    }
-  }, [togglePlay, handleNext, handlePrev]);
+    mediaHandlersRef.current = {
+      onNext: handleNext,
+      onPrev: handlePrev,
+      duration,
+      rate: slowedMode ? 0.85 : playbackRate,
+    };
+  }, [handleNext, handlePrev, duration, slowedMode, playbackRate]);
+
+  useEffect(() => {
+    registerMediaActionHandlers({
+      onPlay: () => {
+        const audio = audioRef.current;
+        if (!audio) return;
+        audio.play().then(() => setIsPlaying(true)).catch(() => {});
+      },
+      onPause: () => {
+        audioRef.current?.pause();
+        setIsPlaying(false);
+      },
+      onNext: () => mediaHandlersRef.current.onNext(),
+      onPrev: () => mediaHandlersRef.current.onPrev(),
+      onStop: () => {
+        const audio = audioRef.current;
+        if (audio) {
+          audio.pause();
+          audio.currentTime = 0;
+        }
+        setIsPlaying(false);
+        updateMediaPlaybackState('none');
+      },
+      onSeekTo: (time) => {
+        if (audioRef.current) audioRef.current.currentTime = time;
+        setCurrentTime(time);
+        const { duration: dur, rate } = mediaHandlersRef.current;
+        if (dur > 0) {
+          updateMediaPositionState(dur, time, rate);
+          lastMediaPosRef.current = {
+            time,
+            wall: Date.now(),
+            trackId: lastMediaPosRef.current.trackId,
+          };
+        }
+      },
+    });
+  }, []);
 
   // Actions
   const likedIds = useMemo(() => new Set(likedTracks.map((t) => t.id)), [likedTracks]);
