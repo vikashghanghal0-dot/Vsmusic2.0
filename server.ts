@@ -696,6 +696,66 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
 
   if (!isProd) {
+    // Vite 8 injects /@vite/client with a hardcoded port 24678 WebSocket even when
+    // server.hmr=false and server.ws=false in middlewareMode. Behind the Cloud Run
+    // reverse proxy (where HMR is disabled), serve a clean no-op client shim that
+    // preserves CSS injection and module hot-context APIs without opening a socket.
+    const NOOP_VITE_CLIENT = `
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  }
+  if (style.textContent !== content) {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function injectQuery(url, queryToInject) {
+  if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
+  const qIdx = url.indexOf('?');
+  const hIdx = url.indexOf('#');
+  const end = hIdx >= 0 ? hIdx : url.length;
+  const base = qIdx >= 0 && qIdx < end ? url.slice(0, qIdx) : url.slice(0, end);
+  const query = qIdx >= 0 && qIdx < end ? url.slice(qIdx + 1, end) : '';
+  const hash = hIdx >= 0 ? url.slice(hIdx) : '';
+  return base + '?' + queryToInject + (query ? '&' + query : '') + hash;
+}
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    invalidate: noop,
+    decline: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export class ErrorOverlay extends HTMLElement {}
+`.trimStart();
+
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(NOOP_VITE_CLIENT);
+    });
+
     const { createServer } = await import('vite');
     const vite = await createServer({
       server: { middlewareMode: true, hmr: false, ws: false },

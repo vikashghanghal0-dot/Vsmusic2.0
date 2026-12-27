@@ -305,6 +305,7 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
                 setDragTime(null);
                 onSeek(target);
               }}
+              onPointerCancel={() => setDragTime(null)}
               onKeyUp={(e) => {
                 const target = Number((e.target as HTMLInputElement).value);
                 setDragTime(null);

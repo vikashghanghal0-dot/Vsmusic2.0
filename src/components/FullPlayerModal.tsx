@@ -389,13 +389,17 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
                   setDragTime(null);
                   onSeek(target);
                 }}
-                onPointerCancel={() => setDragTime(null)}
+                onPointerCancel={(e) => {
+                  const target = Number((e.target as HTMLInputElement).value);
+                  setDragTime(null);
+                  if (Number.isFinite(target)) onSeek(target);
+                }}
                 onKeyUp={(e) => {
                   const target = Number((e.target as HTMLInputElement).value);
                   setDragTime(null);
                   onSeek(target);
                 }}
-                className="vs-slider w-full relative z-10 opacity-90"
+                className="vs-slider w-full relative z-10 opacity-90 touch-none"
                 aria-label="Seek track"
               />
             </div>

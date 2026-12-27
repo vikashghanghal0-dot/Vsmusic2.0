@@ -11,18 +11,24 @@ function resolveAbsoluteArtwork(src?: string): string {
   return chosen;
 }
 
+function detectMimeType(url: string): string {
+  const clean = url.split('?')[0].toLowerCase();
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
 export function updateMediaMetadata(track: Track): void {
   const artworkUrl = resolveAbsoluteArtwork(track.artwork);
+  const type = detectMimeType(artworkUrl);
   const metadata = {
     title: track.title,
     artist: track.artist,
     album: track.album || 'Vs Music',
     artwork: [
-      {
-        src: artworkUrl,
-        sizes: '512x512',
-        type: artworkUrl.endsWith('.png') ? 'image/png' : 'image/jpeg',
-      },
+      { src: artworkUrl, sizes: '96x96', type },
+      { src: artworkUrl, sizes: '256x256', type },
+      { src: artworkUrl, sizes: '512x512', type },
     ],
   };
 
@@ -75,13 +81,23 @@ export interface MediaActionCallbacks {
   onNext: () => void;
   onPrev: () => void;
   onSeekTo: (time: number) => void;
+  onSeekBackward?: (offset: number) => void;
+  onSeekForward?: (offset: number) => void;
   onStop: () => void;
 }
 
 export function registerMediaActionHandlers(cb: MediaActionCallbacks): void {
   const safeSet = (
-    action: 'play' | 'pause' | 'nexttrack' | 'previoustrack' | 'seekto' | 'stop',
-    handler: (details: { seekTime?: number | null }) => void
+    action:
+      | 'play'
+      | 'pause'
+      | 'nexttrack'
+      | 'previoustrack'
+      | 'seekto'
+      | 'seekbackward'
+      | 'seekforward'
+      | 'stop',
+    handler: (details: { seekTime?: number | null; seekOffset?: number | null }) => void
   ) => {
     MediaSession.setActionHandler({ action }, handler).catch(() => {
       if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
@@ -104,4 +120,14 @@ export function registerMediaActionHandlers(cb: MediaActionCallbacks): void {
       cb.onSeekTo(details.seekTime);
     }
   });
+  if (cb.onSeekBackward) {
+    safeSet('seekbackward', (details) => {
+      cb.onSeekBackward?.(typeof details.seekOffset === 'number' ? details.seekOffset : 10);
+    });
+  }
+  if (cb.onSeekForward) {
+    safeSet('seekforward', (details) => {
+      cb.onSeekForward?.(typeof details.seekOffset === 'number' ? details.seekOffset : 10);
+    });
+  }
 }
