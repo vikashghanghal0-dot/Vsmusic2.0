@@ -125,4 +125,5 @@ export type VipTabId =
   | 'analytics'
   | 'rooms'
   | 'personalize'
+  | 'earn'
   | 'plans';

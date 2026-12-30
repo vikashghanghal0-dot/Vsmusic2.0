@@ -15,6 +15,7 @@ import {
   AlertCircle,
   Check,
   Radio,
+  Gift,
 } from 'lucide-react';
 import { useVip } from '../../context/VipContext';
 import { VIP_TIERS } from '../../constants/vip';
@@ -24,6 +25,7 @@ import { VipAiStudioTab } from './VipAiStudioTab';
 import { VipAnalyticsTab } from './VipAnalyticsTab';
 import { VipRoomsTab } from './VipRoomsTab';
 import { VipPersonalizeTab } from './VipPersonalizeTab';
+import { VipEarnHubTab } from './VipEarnHubTab';
 import type { PaidVipTier, VipTabId } from '../../types/vip';
 import type { ApiSource, AudioQuality, ListeningStats, SpatialMode, Track } from '../../types';
 
@@ -68,6 +70,7 @@ const TABS: Array<{ id: VipTabId; label: string; icon: typeof Crown }> = [
   { id: 'analytics', label: 'Library & Stats', icon: BarChart3 },
   { id: 'rooms', label: 'Rooms', icon: Users },
   { id: 'personalize', label: 'Style', icon: Palette },
+  { id: 'earn', label: 'Earn & Rewards', icon: Gift },
   { id: 'plans', label: 'Plans', icon: CreditCard },
 ];
 
@@ -560,6 +563,15 @@ export function VipDashboard(props: VipDashboardProps) {
                     sleepMinutes={props.sleepMinutes}
                     onSetSleepTimer={props.onSetSleepTimer}
                     onUpgradeClick={goUpgrade}
+                  />
+                )}
+
+                {tab === 'earn' && (
+                  <VipEarnHubTab
+                    onPlayQuery={(q) => {
+                      props.onPlayQuery(q);
+                      onClose();
+                    }}
                   />
                 )}
 

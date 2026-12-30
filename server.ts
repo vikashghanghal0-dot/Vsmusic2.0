@@ -264,6 +264,132 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     sandboxCheckout: true,
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
+  });
+});
+
+// ---------- Live Razorpay Order & Verified Capture Routes ----------
+app.post('/api/payments/razorpay/order', requireAuth, rateLimit(15, 60_000), async (req: AuthedRequest, res: Response) => {
+  const keyId = process.env.RAZORPAY_KEY_ID || '';
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  if (!keyId || !keySecret) {
+    return res.status(503).json({
+      configured: false,
+      error: 'Live Razorpay keys are not configured yet. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server secrets.',
+    });
+  }
+
+  const tierRaw = clampStr(req.body?.tier, 16).toLowerCase() as PaidTier;
+  const cycleRaw = clampStr(req.body?.cycle, 16).toLowerCase() as PlanCycle;
+  if (!['silver', 'gold', 'diamond'].includes(tierRaw)) {
+    return res.status(400).json({ error: 'Invalid VIP tier selected.' });
+  }
+  if (!['monthly', 'quarterly', 'yearly'].includes(cycleRaw)) {
+    return res.status(400).json({ error: 'Invalid billing cycle selected.' });
+  }
+
+  const amountINR = PLAN_PRICING_INR[tierRaw][cycleRaw];
+  const amountPaise = Math.round(amountINR * 100);
+  const receipt = `vsm_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+
+  try {
+    const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const rzRes = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: amountPaise,
+        currency: 'INR',
+        receipt,
+        notes: {
+          uid: req.user!.uid,
+          tier: tierRaw,
+          cycle: cycleRaw,
+        },
+      }),
+    });
+    const order = (await rzRes.json()) as { id?: string; amount?: number; currency?: string; error?: { description?: string } };
+    if (!rzRes.ok || !order.id) {
+      return res.status(502).json({ error: order.error?.description || 'Failed to create payment order.' });
+    }
+    return res.json({
+      configured: true,
+      keyId,
+      orderId: order.id,
+      amountPaise: order.amount ?? amountPaise,
+      amountINR,
+      currency: order.currency || 'INR',
+    });
+  } catch {
+    return res.status(502).json({ error: 'Could not reach payment gateway right now.' });
+  }
+});
+
+app.post('/api/payments/razorpay/verify', requireAuth, rateLimit(15, 60_000), (req: AuthedRequest, res: Response) => {
+  const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+  if (!keySecret) {
+    return res.status(503).json({ error: 'Payment verification secret is not configured.' });
+  }
+  const uid = req.user!.uid;
+  const orderId = clampStr(req.body?.razorpay_order_id, 80);
+  const paymentId = clampStr(req.body?.razorpay_payment_id, 80);
+  const signature = clampStr(req.body?.razorpay_signature, 200);
+  const tierRaw = clampStr(req.body?.tier, 16).toLowerCase() as PaidTier;
+  const cycleRaw = clampStr(req.body?.cycle, 16).toLowerCase() as PlanCycle;
+  const autoRenew = req.body?.autoRenew !== false;
+
+  if (!orderId || !paymentId || !signature) {
+    return res.status(400).json({ error: 'Missing payment verification fields.' });
+  }
+  if (!['silver', 'gold', 'diamond'].includes(tierRaw) || !['monthly', 'quarterly', 'yearly'].includes(cycleRaw)) {
+    return res.status(400).json({ error: 'Invalid plan parameters.' });
+  }
+
+  const expectedSig = crypto
+    .createHmac('sha256', keySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(signature, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return res.status(400).json({ error: 'Payment signature verification failed.' });
+  }
+
+  const now = Date.now();
+  const amountINR = PLAN_PRICING_INR[tierRaw][cycleRaw];
+  const expiresAt = now + CYCLE_DURATION_MS[cycleRaw];
+  const entitlement: EntitlementPayload = {
+    uid,
+    tier: tierRaw,
+    cycle: cycleRaw,
+    status: 'active',
+    expiresAt,
+    autoRenew,
+    txRef: paymentId,
+    iat: now,
+  };
+  const signedToken = signEntitlement(entitlement);
+
+  return res.json({
+    verified: true,
+    sandbox: false,
+    entitlement,
+    signedToken,
+    paymentRecord: {
+      ownerId: uid,
+      planTier: tierRaw,
+      cycle: cycleRaw,
+      amountINR,
+      currency: 'INR',
+      status: 'completed',
+      txRef: paymentId,
+      expiresAt,
+      note: 'Razorpay verified UPI/Card payment',
+    },
   });
 });
 

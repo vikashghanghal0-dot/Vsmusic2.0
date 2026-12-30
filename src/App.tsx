@@ -65,6 +65,7 @@ import {
 } from './constants';
 import { EXCLUSIVE_VIP_THEMES, VIP_APP_ICONS, VIP_PLAYER_BACKGROUNDS } from './constants/vip';
 import { VipDashboard } from './components/vip/VipDashboard';
+import { readFeaturedPromos, type FeaturedArtistPromo } from './components/vip/VipEarnHubTab';
 import { useVip } from './context/VipContext';
 import { audioEngine } from './services/audioEngine';
 import {
@@ -129,6 +130,12 @@ export default function App() {
   );
   const { verifiedTier, hasTier } = useVip();
   const [vipOpen, setVipOpen] = useState(false);
+  const [featuredPromos, setFeaturedPromos] = useState<FeaturedArtistPromo[]>(() => readFeaturedPromos());
+  useEffect(() => {
+    const syncPromos = () => setFeaturedPromos(readFeaturedPromos());
+    window.addEventListener('vs-promo-updated', syncPromos);
+    return () => window.removeEventListener('vs-promo-updated', syncPromos);
+  }, []);
   const [karaokeMode, setKaraokeMode] = useState<boolean>(() => readStorage('vs_vip_karaoke', false));
   const [crossfadeSec, setCrossfadeSec] = useState<number>(() => readStorage('vs_vip_crossfade', 0));
   const [gapless, setGapless] = useState<boolean>(() => readStorage('vs_vip_gapless', true));
@@ -1843,6 +1850,48 @@ export default function App() {
 
           {activeTab === 'music' && (
             <div className="space-y-7">
+              {featuredPromos[0] && (
+                <div
+                  className="rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: 'var(--vs-surface)',
+                    border: '1px solid var(--vs-border)',
+                  }}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-medium" style={{ color: '#e5c158' }}>
+                      Featured · {featuredPromos[0].artist}
+                    </p>
+                    <p className="text-sm font-semibold truncate" style={{ color: 'var(--vs-text)' }}>
+                      {featuredPromos[0].trackTitle}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {verifiedTier === 'free' && (
+                      <button
+                        type="button"
+                        onClick={() => setVipOpen(true)}
+                        className="min-h-[38px] px-3 rounded-xl text-xs font-medium cursor-pointer"
+                        style={{ color: '#e5c158', border: '1px solid rgba(229,193,88,0.35)' }}
+                      >
+                        24h Free VIP
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchInput(featuredPromos[0].query);
+                        runSearch(featuredPromos[0].query, featuredPromos[0].query);
+                      }}
+                      className="min-h-[38px] px-3.5 rounded-xl text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                      style={{ backgroundColor: '#e5c158', color: '#0b0a09' }}
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      Listen
+                    </button>
+                  </div>
+                </div>
+              )}
               {/* Editorial Hero Spotlight */}
               <section className="relative rounded-2xl overflow-hidden min-h-[210px] sm:min-h-[250px] flex items-end">
                 <img

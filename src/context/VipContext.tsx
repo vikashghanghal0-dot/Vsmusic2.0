@@ -59,6 +59,8 @@ interface VipContextValue {
   error: string | null;
   clearError: () => void;
   isApkMode: boolean;
+  rewardPassUntil: number;
+  grantRewardPass24h: () => void;
   hasTier: (minTier: VipTier) => boolean;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
@@ -101,6 +103,7 @@ const FREE_ENTITLEMENT = (uid: string): VipEntitlement => ({
 });
 
 const APK_VIP_STORAGE_KEY = 'vs_apk_vip_state_v1';
+const REWARD_PASS_KEY = 'vs_reward_pass_until_v1';
 
 const APK_CYCLE_MS: Record<PaidCycle, number> = {
   monthly: 30 * 24 * 60 * 60 * 1000,
@@ -167,16 +170,40 @@ export function VipProvider({ children }: { children: ReactNode }) {
   const [vipPlaylists, setVipPlaylists] = useState<VipPlaylistDoc[]>([]);
   const [supportTickets, setSupportTickets] = useState<SupportTicketDoc[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [rewardPassUntil, setRewardPassUntil] = useState<number>(() => {
+    try {
+      const val = Number(localStorage.getItem(REWARD_PASS_KEY) || 0);
+      return Number.isFinite(val) && val > Date.now() ? val : 0;
+    } catch {
+      return 0;
+    }
+  });
+
+  const grantRewardPass24h = useCallback(() => {
+    const until = Date.now() + 24 * 60 * 60 * 1000;
+    setRewardPassUntil(until);
+    try {
+      localStorage.setItem(REWARD_PASS_KEY, String(until));
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const clearError = useCallback(() => setError(null), []);
 
-  // Verified tier comes EXCLUSIVELY from server-signed entitlement verification!
-  const verifiedTier: VipTier = useMemo(() => {
+  // Verified tier comes EXCLUSIVELY from server-signed entitlement verification (or active APK test mode)
+  const paidTier: VipTier = useMemo(() => {
     if (!entitlement || entitlement.tier === 'free') return 'free';
     if (entitlement.expiresAt <= Date.now()) return 'free';
     if (entitlement.status !== 'active' && entitlement.status !== 'cancelled') return 'free';
     return entitlement.tier;
   }, [entitlement]);
+
+  const verifiedTier: VipTier = useMemo(() => {
+    if (paidTier !== 'free') return paidTier;
+    if (rewardPassUntil > Date.now()) return 'silver';
+    return 'free';
+  }, [paidTier, rewardPassUntil]);
 
   const hasTier = useCallback(
     (minTier: VipTier) => hasRequiredTier(verifiedTier, minTier),
@@ -965,6 +992,8 @@ export function VipProvider({ children }: { children: ReactNode }) {
     error,
     clearError,
     isApkMode,
+    rewardPassUntil,
+    grantRewardPass24h,
     hasTier,
     loginWithGoogle,
     logout,

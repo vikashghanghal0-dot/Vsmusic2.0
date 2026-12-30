@@ -7,7 +7,6 @@ import {
   ExternalLink,
   RefreshCw,
   Rocket,
-  Sparkles,
   X,
   Send,
   AlertCircle,
@@ -18,6 +17,7 @@ import {
   APP_VERSION,
   DEFAULT_APK_URL,
   GITHUB_LATEST_RELEASE_API,
+  LIVE_WEB_APP_URL,
   type AppReleaseDoc,
 } from '../constants/version';
 import { useVip } from '../context/VipContext';
@@ -276,50 +276,41 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.94, y: 12 }}
               transition={{ duration: 0.24 }}
-              className="relative w-full max-w-md overflow-hidden rounded-[2rem] border border-[#f5d77a]/45 p-6 shadow-[0_24px_80px_rgba(0,0,0,0.75)] text-[#fefce8]"
-              style={{
-                background:
-                  'radial-gradient(ellipse 90% 65% at 50% 0%, rgba(126,34,206,0.38), rgba(13,9,18,0.98) 70%)',
-              }}
+              className="relative w-full max-w-md overflow-hidden rounded-3xl border border-white/[0.12] bg-[#121016] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.8)] text-[#f5f3ee]"
             >
               {!(showCloudPopup && activeRelease?.forceUpdate) && (
                 <button
                   type="button"
                   onClick={() => (showCloudPopup ? dismissCloud() : setSwDismissed(true))}
-                  className="absolute right-4 top-4 h-8 w-8 rounded-full border border-white/15 bg-white/5 flex items-center justify-center text-[#cabfd6] hover:bg-white/15 cursor-pointer"
+                  className="absolute right-4 top-4 h-10 w-10 rounded-xl flex items-center justify-center text-[#9b968e] hover:bg-white/[0.06] hover:text-white cursor-pointer"
                   aria-label="Close update popup"
                 >
                   <X className="h-4 w-4" />
                 </button>
               )}
 
-              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl text-[#090704] shadow-[0_0_28px_rgba(212,175,55,0.42)]"
-                style={{ background: 'linear-gradient(135deg, #b8860b 0%, #f5d77a 55%, #d4af37 100%)' }}
-              >
-                <Rocket className="h-7 w-7" />
+              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e5c158] text-[#0b0a09]">
+                <Rocket className="h-6 w-6" />
               </div>
 
               <div className="text-center">
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#f5d77a]/35 bg-black/40 px-3 py-0.5 text-[10px] font-bold uppercase tracking-[0.18em] text-[#f5d77a]">
-                  <Sparkles className="h-3 w-3" />
-                  {showCloudPopup ? `v${activeRelease?.version} Available` : 'New Web Update'}
-                </span>
-                <h2 className="mt-2.5 text-xl font-black tracking-tight">
-                  {showCloudPopup ? activeRelease?.title : 'Fresh Update Ready!'}
+                <p className="text-xs font-medium text-[#e5c158]">
+                  {showCloudPopup ? `Version ${activeRelease?.version} ready` : 'Live update ready'}
+                </p>
+                <h2 className="mt-1.5 text-xl font-bold tracking-tight">
+                  {showCloudPopup ? activeRelease?.title : 'Fresh Update Available'}
                 </h2>
-                <p className="mt-1 text-xs text-[#cbbd9b]">
-                  Current version: v{APP_VERSION} · Update karke naye features ka maza lo!
+                <p className="mt-1 text-xs text-[#9b968e]">
+                  Current: v{APP_VERSION} · Bina naye APK ke seedha yahin se update karein.
                 </p>
               </div>
 
               {showCloudPopup && activeRelease && activeRelease.notes.length > 0 && (
-                <div className="mt-4 rounded-2xl border border-white/10 bg-black/40 p-4 space-y-2">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-[#f5d77a]">
-                    What&apos;s New
-                  </p>
+                <div className="mt-4 rounded-2xl border border-white/[0.08] bg-black/35 p-4 space-y-2">
+                  <p className="text-xs font-medium text-[#e5c158]">What&apos;s new</p>
                   <ul className="space-y-1.5">
                     {activeRelease.notes.map((n, idx) => (
-                      <li key={idx} className="flex items-start gap-2 text-xs text-[#ede6d6]">
+                      <li key={idx} className="flex items-start gap-2 text-xs text-[#d4cfc7]">
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0 mt-0.5 text-emerald-300" />
                         <span>{n}</span>
                       </li>
@@ -328,43 +319,50 @@ export function UpdatePopup({ onSwReload }: UpdatePopupProps) {
                 </div>
               )}
 
-              <div className="mt-5 flex flex-col sm:flex-row gap-2.5">
-                {showCloudPopup && activeRelease?.apkUrl ? (
+              <div className="mt-5 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (showCloudPopup && !activeRelease?.forceUpdate) dismissCloud();
+                    if (showSwPopup && onSwReload) {
+                      onSwReload();
+                      return;
+                    }
+                    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+                    if (cap?.isNativePlatform?.() && window.location.hostname === 'localhost') {
+                      window.location.href = `${LIVE_WEB_APP_URL}?updated=${Date.now()}`;
+                      return;
+                    }
+                    window.location.reload();
+                  }}
+                  className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#e5c158] px-5 text-sm font-semibold text-[#0b0a09] hover:bg-[#f0d06e] cursor-pointer"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Update Instantly (No APK)
+                </button>
+
+                {showCloudPopup && activeRelease?.apkUrl && (
                   <a
                     href={activeRelease.apkUrl}
                     download="Vs-Music.apk"
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => !activeRelease.forceUpdate && dismissCloud()}
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-full py-2.5 px-5 text-xs font-extrabold text-[#090704] shadow-[0_0_24px_rgba(212,175,55,0.3)]"
-                    style={{ background: 'linear-gradient(135deg, #b8860b 0%, #f5d77a 52%, #d4af37 100%)' }}
+                    className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-white/[0.12] px-5 text-xs font-medium text-[#f5f3ee] hover:bg-white/[0.06]"
                   >
-                    <Download className="h-4 w-4" />
-                    Download &amp; Update APK
-                    <ExternalLink className="h-3 w-3" />
+                    <Download className="h-3.5 w-3.5" />
+                    Download Full APK (Optional)
+                    <ExternalLink className="h-3 w-3 opacity-70" />
                   </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onSwReload) onSwReload();
-                      else window.location.reload();
-                    }}
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-full py-2.5 px-5 text-xs font-extrabold text-[#090704] cursor-pointer shadow-[0_0_24px_rgba(212,175,55,0.3)]"
-                    style={{ background: 'linear-gradient(135deg, #b8860b 0%, #f5d77a 52%, #d4af37 100%)' }}
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    Update Now
-                  </button>
                 )}
 
                 {!(showCloudPopup && activeRelease?.forceUpdate) && (
                   <button
                     type="button"
                     onClick={() => (showCloudPopup ? dismissCloud() : setSwDismissed(true))}
-                    className="rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-xs font-semibold text-[#e5dcc5] hover:bg-white/10 cursor-pointer"
+                    className="w-full min-h-[40px] rounded-xl text-xs font-medium text-[#8f8980] hover:text-white cursor-pointer"
                   >
-                    Later
+                    Remind me later
                   </button>
                 )}
               </div>
