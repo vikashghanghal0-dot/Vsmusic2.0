@@ -1,4 +1,4 @@
-import { Crown, Lock, Sparkles } from 'lucide-react';
+import { Lock, ArrowUpRight } from 'lucide-react';
 import { VIP_TIERS } from '../../constants/vip';
 import type { PaidVipTier } from '../../types/vip';
 
@@ -21,23 +21,22 @@ export function VipLockGate({
 
   if (compact) {
     return (
-      <div className="rounded-2xl border border-[#f5d77a]/25 bg-[#120b18]/90 p-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="h-9 w-9 shrink-0 rounded-xl bg-[#d4af37]/15 border border-[#f5d77a]/30 flex items-center justify-center text-[#f5d77a]">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#131118] px-5 py-4 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="h-10 w-10 shrink-0 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-[#e5c158]">
             <Lock className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#fefce8] truncate">{featureName}</p>
-            <p className="text-[11px] text-[#b8a5c9] truncate">
-              Requires {tierInfo.name} · Server-verified
+            <p className="text-sm font-semibold text-[#f5f3ee] truncate">{featureName}</p>
+            <p className="text-xs text-[#9b968e] truncate">
+              {tierInfo.name} · ₹{tierInfo.pricingINR.monthly}/mo
             </p>
           </div>
         </div>
         <button
           type="button"
           onClick={() => onUpgradeClick(requiredTier)}
-          className="shrink-0 rounded-full px-3.5 py-1.5 text-[11px] font-bold text-[#090704] cursor-pointer transition-transform active:scale-95"
-          style={{ background: tierInfo.gradient }}
+          className="shrink-0 min-h-[40px] rounded-xl bg-[#e5c158] px-4 py-2 text-xs font-semibold text-[#0b0a09] hover:bg-[#f0d06e] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
         >
           Unlock
         </button>
@@ -46,30 +45,26 @@ export function VipLockGate({
   }
 
   return (
-    <div
-      className="relative overflow-hidden rounded-3xl border border-[#f5d77a]/25 p-7 sm:p-9 text-center"
-      style={{
-        background:
-          'radial-gradient(ellipse 80% 70% at 50% 0%, rgba(126,34,206,0.28), rgba(13,9,18,0.96) 70%)',
-      }}
-    >
-      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl border border-[#f5d77a]/40 bg-[#d4af37]/15 text-[#f5d77a] shadow-[0_0_28px_rgba(212,175,55,0.25)]">
-        <Lock className="h-6 w-6" />
+    <div className="rounded-3xl border border-white/[0.08] bg-[#121016] px-6 py-10 sm:py-12 text-center">
+      <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e5c158]/10 text-[#e5c158]">
+        <Lock className="h-5 w-5" />
       </div>
-      <div className="inline-flex items-center gap-1.5 rounded-full border border-[#f5d77a]/30 bg-black/40 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-[#f5d77a]">
-        <Crown className="h-3 w-3" />
-        {tierInfo.name} Exclusive
-      </div>
-      <h3 className="mt-3 text-xl font-extrabold tracking-tight text-[#fefce8]">{featureName}</h3>
-      <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-[#cabfd6]">{description}</p>
+      <p className="text-xs font-medium text-[#e5c158] tracking-wide">
+        {tierInfo.name} feature
+      </p>
+      <h3 className="mt-2 text-xl sm:text-2xl font-bold tracking-tight text-[#f5f3ee] [text-wrap:balance]">
+        {featureName}
+      </h3>
+      <p className="mx-auto mt-2.5 max-w-md text-sm leading-relaxed text-[#a09a90]">
+        {description}
+      </p>
       <button
         type="button"
         onClick={() => onUpgradeClick(requiredTier)}
-        className="mt-6 inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-xs font-extrabold text-[#090704] cursor-pointer shadow-[0_0_24px_rgba(212,175,55,0.35)] transition-transform hover:scale-[1.03] active:scale-95"
-        style={{ background: tierInfo.gradient }}
+        className="mt-7 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#e5c158] px-6 py-2.5 text-sm font-semibold text-[#0b0a09] hover:bg-[#f0d06e] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
       >
-        <Sparkles className="h-3.5 w-3.5" />
-        Upgrade to {tierInfo.name} — ₹{tierInfo.pricingINR.monthly}/mo
+        Upgrade to {tierInfo.name} · ₹{tierInfo.pricingINR.monthly}/mo
+        <ArrowUpRight className="h-4 w-4" />
       </button>
     </div>
   );

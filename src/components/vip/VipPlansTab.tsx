@@ -1,16 +1,5 @@
 import { useState } from 'react';
-import {
-  Check,
-  Crown,
-  Gem,
-  RefreshCw,
-  Receipt,
-  ShieldCheck,
-  Sparkles,
-  Award,
-  Loader2,
-  AlertCircle,
-} from 'lucide-react';
+import { Check, RefreshCw, Loader2, AlertCircle } from 'lucide-react';
 import { TIER_RANK, VIP_TIERS } from '../../constants/vip';
 import { useVip } from '../../context/VipContext';
 import type { PaidCycle, PaidVipTier } from '../../types/vip';
@@ -19,25 +8,27 @@ interface VipPlansTabProps {
   highlightTier?: PaidVipTier | null;
 }
 
-const CYCLES: Array<{ id: PaidCycle; label: string; sub: string }> = [
-  { id: 'monthly', label: 'Monthly', sub: '30 days' },
-  { id: 'quarterly', label: 'Quarterly', sub: '90 days · Save up to 17%' },
-  { id: 'yearly', label: 'Yearly', sub: '365 days · Save up to 37%' },
+const CYCLES: Array<{ id: PaidCycle; label: string; note: string }> = [
+  { id: 'monthly', label: 'Monthly', note: '30 days' },
+  { id: 'quarterly', label: 'Quarterly', note: '90 days · Save 17%' },
+  { id: 'yearly', label: 'Yearly', note: '365 days · Save 37%' },
 ];
 
 export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
   const {
     user,
+    isApkMode,
     verifiedTier,
     entitlement,
     payments,
     loading,
-    error: vipError,
     loginWithGoogle,
     activatePlan,
     toggleAutoRenew,
     restorePurchases,
   } = useVip();
+
+  const canActivateDirectly = Boolean(user) || isApkMode;
 
   const [cycle, setCycle] = useState<PaidCycle>('monthly');
   const [confirmTier, setConfirmTier] = useState<PaidVipTier | null>(null);
@@ -47,21 +38,23 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
 
   const handleActivate = async (tier: PaidVipTier) => {
     setStatusMsg(null);
-    if (!user) {
+    if (!canActivateDirectly) {
       await loginWithGoogle();
       return;
     }
-    const ok = await activatePlan(tier, cycle, autoRenewChoice);
-    if (ok) {
+    const res = await activatePlan(tier, cycle, autoRenewChoice);
+    if (res.ok) {
       setStatusMsg({
         kind: 'ok',
-        text: `${VIP_TIERS[tier].name} (${cycle}) activated via Sandbox Checkout! Server-signed token verified.`,
+        text: isApkMode
+          ? `${VIP_TIERS[tier].name} (${cycle}) activated on this phone. Audio Studio, Crossfade, Gapless, Themes & Playlists are unlocked.`
+          : `${VIP_TIERS[tier].name} (${cycle}) activated and verified.`,
       });
       setConfirmTier(null);
     } else {
       setStatusMsg({
         kind: 'err',
-        text: vipError || 'Could not activate subscription. Please check your login and try again.',
+        text: res.error || 'Could not activate plan. Please try again.',
       });
       setConfirmTier(null);
     }
@@ -75,12 +68,6 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
     setRestoring(false);
   };
 
-  const tierIcon = (tier: PaidVipTier) => {
-    if (tier === 'diamond') return <Gem className="h-5 w-5" />;
-    if (tier === 'gold') return <Crown className="h-5 w-5" />;
-    return <Award className="h-5 w-5" />;
-  };
-
   const expiryText =
     entitlement && entitlement.expiresAt > Date.now()
       ? new Date(entitlement.expiresAt).toLocaleDateString('en-IN', {
@@ -91,22 +78,25 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
       : 'Not active';
 
   return (
-    <div className="space-y-6">
-      {/* Sandbox Disclosure */}
-      <div className="rounded-2xl border border-[#f5d77a]/30 bg-[#1a1208]/80 px-4 py-3 flex flex-wrap items-center gap-3 text-xs text-[#f5d77a]">
-        <ShieldCheck className="h-4 w-4 shrink-0" />
-        <p className="flex-1 min-w-[200px] leading-relaxed">
-          <span className="font-bold">Sandbox / Test Checkout Mode:</span> Plans activate real server-signed VIP tokens &amp; Firestore records so you can test every feature —{' '}
-          <span className="underline">no real money is charged</span>.
-        </p>
+    <div className="space-y-8">
+      {/* Header + Billing Mode */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1.5 max-w-xl">
+          <h2 className="text-2xl font-bold tracking-tight text-[#f5f3ee]">Membership Plans</h2>
+          <p className="text-sm text-[#a09a90]">
+            {isApkMode
+              ? 'APK Offline Mode active — test any VIP tier on this phone with zero payment charged.'
+              : 'Sandbox checkout active — plans issue verified tokens so you can test every feature with ₹0 charged.'}
+          </p>
+        </div>
         <button
           type="button"
           onClick={handleRestore}
-          disabled={restoring || !user}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[#f5d77a]/40 bg-black/40 px-3.5 py-1.5 text-[11px] font-semibold text-[#fefce8] hover:bg-[#f5d77a]/15 cursor-pointer disabled:opacity-50"
+          disabled={restoring || !canActivateDirectly}
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/[0.12] px-4 text-xs font-medium text-[#f5f3ee] hover:bg-white/[0.06] cursor-pointer disabled:opacity-45 whitespace-nowrap"
         >
-          {restoring ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-          Restore Purchases
+          {restoring ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+          Restore Purchase
         </button>
       </div>
 
@@ -114,8 +104,8 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
         <div
           className={`rounded-2xl border px-4 py-3 flex items-center gap-2.5 text-xs ${
             statusMsg.kind === 'ok'
-              ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-400/40 bg-rose-500/10 text-rose-200'
+              ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-400/30 bg-rose-500/10 text-rose-200'
           }`}
         >
           {statusMsg.kind === 'ok' ? (
@@ -127,40 +117,44 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
         </div>
       )}
 
-      {/* Active Subscription Management Bar */}
+      {/* Active Subscription Strip */}
       {verifiedTier !== 'free' && entitlement && (
-        <div className="rounded-3xl border border-[#f5d77a]/30 bg-gradient-to-r from-[#1a1026] via-[#150e1c] to-[#231908] p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#f5d77a]">
-              Active Membership
+        <div className="rounded-2xl border border-[#e5c158]/30 bg-[#141118] px-5 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <p className="text-xs text-[#e5c158] font-medium">
+              Active · {entitlement.status}
             </p>
-            <div className="flex items-center gap-2.5">
-              <h3 className="text-lg font-extrabold text-[#fefce8]">
-                {VIP_TIERS[verifiedTier as PaidVipTier].name}
-              </h3>
-              <span className="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2.5 py-0.5 text-[10px] font-bold text-emerald-200 uppercase">
-                {entitlement.status}
-              </span>
-            </div>
-            <p className="text-xs text-[#cbbd9b]">
-              Cycle: <span className="capitalize font-semibold text-white">{entitlement.cycle}</span> · Valid till{' '}
-              <span className="font-semibold text-[#f5d77a]">{expiryText}</span>
-            </p>
+            <h3 className="text-base font-bold text-[#f5f3ee]">
+              {VIP_TIERS[verifiedTier as PaidVipTier].name} — {entitlement.cycle}
+            </h3>
+            <p className="text-xs text-[#9b968e]">Valid through {expiryText}</p>
           </div>
-          <label className="flex items-center gap-3 cursor-pointer rounded-2xl border border-white/10 bg-black/30 px-4 py-2.5">
-            <span className="text-xs font-semibold text-[#fefce8]">Auto-Renewal</span>
-            <input
-              type="checkbox"
-              checked={entitlement.autoRenew}
-              onChange={(e) => toggleAutoRenew(e.target.checked)}
-              className="h-4 w-4 accent-[#d4af37]"
-            />
-          </label>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={entitlement.autoRenew}
+            onClick={() => toggleAutoRenew(!entitlement.autoRenew)}
+            className="inline-flex min-h-[44px] items-center gap-3 text-xs font-medium text-[#f5f3ee] cursor-pointer"
+          >
+            <span>Auto-renewal</span>
+            <span
+              className={`relative h-6 w-11 rounded-full transition-colors ${
+                entitlement.autoRenew ? 'bg-[#e5c158]' : 'bg-white/[0.16]'
+              }`}
+            >
+              <span
+                className={`absolute top-1 left-1 h-4 w-4 rounded-full bg-[#0b0a09] transition-transform ${
+                  entitlement.autoRenew ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </span>
+          </button>
         </div>
       )}
 
-      {/* Billing Cycle Selector */}
-      <div className="flex flex-wrap gap-2 rounded-2xl border border-white/10 bg-black/40 p-1.5">
+      {/* Billing Cycle Segmented Control */}
+      <div className="inline-flex w-full sm:w-auto rounded-2xl border border-white/[0.08] bg-[#121016] p-1 gap-1">
         {CYCLES.map((c) => {
           const active = cycle === c.id;
           return (
@@ -168,75 +162,59 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
               key={c.id}
               type="button"
               onClick={() => setCycle(c.id)}
-              className={`flex-1 min-w-[110px] rounded-xl px-4 py-2.5 text-center transition-all cursor-pointer ${
-                active
-                  ? 'text-[#090704] shadow-[0_0_20px_rgba(212,175,55,0.3)]'
-                  : 'text-[#cbbd9b] hover:bg-white/5'
+              className={`flex-1 sm:flex-initial min-h-[44px] rounded-xl px-4 py-2 text-center transition-colors cursor-pointer whitespace-nowrap ${
+                active ? 'bg-[#e5c158] text-[#0b0a09]' : 'text-[#9b968e] hover:text-[#f5f3ee]'
               }`}
-              style={active ? { background: 'linear-gradient(135deg, #d4af37, #f5d77a)' } : undefined}
             >
-              <div className="text-xs font-extrabold">{c.label}</div>
-              <div className={`text-[10px] ${active ? 'text-[#2b1f05]' : 'text-[#8e829c]'}`}>{c.sub}</div>
+              <div className="text-xs font-semibold">{c.label}</div>
+              <div className={`text-[10px] ${active ? 'text-[#2b2209]' : 'text-[#777168]'}`}>{c.note}</div>
             </button>
           );
         })}
       </div>
 
-      {/* 3 Tier Cards */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      {/* 3 Clean Editorial Tier Columns */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
         {(['silver', 'gold', 'diamond'] as PaidVipTier[]).map((tierId) => {
           const cfg = VIP_TIERS[tierId];
           const price = cfg.pricingINR[cycle];
           const isCurrent = verifiedTier === tierId;
           const isUpgrade = TIER_RANK[tierId] > TIER_RANK[verifiedTier];
-          const isHighlighted = highlightTier === tierId || tierId === 'gold';
+          const isFeatured = highlightTier ? highlightTier === tierId : tierId === 'gold';
 
           return (
             <div
               key={tierId}
-              className={`relative rounded-3xl border p-6 flex flex-col transition-transform duration-200 hover:-translate-y-0.5 ${
-                isHighlighted
-                  ? 'border-[#f5d77a]/55 shadow-[0_0_36px_rgba(212,175,55,0.18)]'
-                  : 'border-white/15'
+              className={`rounded-3xl border p-6 flex flex-col ${
+                isFeatured
+                  ? 'border-[#e5c158]/45 bg-[#151218]'
+                  : 'border-white/[0.08] bg-[#121016]'
               }`}
-              style={{
-                background:
-                  tierId === 'diamond'
-                    ? 'linear-gradient(160deg, rgba(88,28,135,0.32), rgba(11,7,18,0.96) 65%)'
-                    : tierId === 'gold'
-                      ? 'linear-gradient(160deg, rgba(161,98,7,0.28), rgba(12,9,14,0.96) 65%)'
-                      : 'linear-gradient(160deg, rgba(71,85,105,0.28), rgba(11,9,16,0.96) 65%)',
-              }}
             >
-              {tierId === 'gold' && (
-                <div className="mb-3 inline-flex self-start items-center gap-1 rounded-full bg-[#f5d77a]/15 border border-[#f5d77a]/40 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#f5d77a]">
-                  <Sparkles className="h-3 w-3" /> Best Value
-                </div>
-              )}
-
-              <div className="flex items-center gap-3">
-                <div
-                  className="h-10 w-10 rounded-2xl flex items-center justify-center text-[#090704]"
-                  style={{ background: cfg.gradient }}
-                >
-                  {tierIcon(tierId)}
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-[#fefce8]">{cfg.name}</h3>
-                  <p className="text-[11px] text-[#b9ab92]">{cfg.savingsNote[cycle]}</p>
-                </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-lg font-bold text-[#f5f3ee]">{cfg.name}</h3>
+                {tierId === 'gold' && (
+                  <span className="text-xs font-medium text-[#e5c158]">Popular</span>
+                )}
               </div>
+              <p className="mt-1 text-xs text-[#9b968e]">{cfg.savingsNote[cycle]}</p>
 
               <div className="mt-5 flex items-baseline gap-1.5">
-                <span className="text-3xl font-black text-[#fefce8] tabular-nums">₹{price}</span>
-                <span className="text-xs text-[#a89a7a]">/{cycle === 'monthly' ? 'mo' : cycle === 'quarterly' ? '3 mo' : 'yr'}</span>
+                <span className="text-4xl font-bold tracking-tight text-[#f5f3ee] tabular-nums">
+                  ₹{price}
+                </span>
+                <span className="text-xs text-[#8f8980]">
+                  / {cycle === 'monthly' ? 'month' : cycle === 'quarterly' ? '3 months' : 'year'}
+                </span>
               </div>
-              <p className="mt-1.5 text-[11px] text-[#cabfd6] leading-relaxed">{cfg.tagline}</p>
+              <p className="mt-2 text-xs text-[#a09a90] leading-relaxed">{cfg.tagline}</p>
 
-              <ul className="mt-5 space-y-2 flex-1">
+              <div className="my-5 border-t border-white/[0.08]" />
+
+              <ul className="space-y-2.5 flex-1">
                 {cfg.perks.map((perk) => (
-                  <li key={perk} className="flex items-start gap-2 text-[11px] text-[#e5dcc5]">
-                    <Check className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[#f5d77a]" />
+                  <li key={perk} className="flex items-start gap-2.5 text-xs text-[#d4cfc7]">
+                    <Check className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[#e5c158]" />
                     <span>{perk}</span>
                   </li>
                 ))}
@@ -245,22 +223,23 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
               <button
                 type="button"
                 disabled={loading || (isCurrent && entitlement?.cycle === cycle)}
-                onClick={() => (user ? setConfirmTier(tierId) : loginWithGoogle())}
-                className="mt-6 w-full rounded-full py-2.5 text-xs font-extrabold cursor-pointer transition-transform active:scale-95 disabled:opacity-50"
-                style={
+                onClick={() => (canActivateDirectly ? setConfirmTier(tierId) : loginWithGoogle())}
+                className={`mt-7 w-full min-h-[46px] rounded-xl text-sm font-semibold transition-all cursor-pointer active:scale-[0.98] disabled:opacity-45 ${
                   isCurrent && entitlement?.cycle === cycle
-                    ? { background: 'rgba(255,255,255,0.1)', color: '#fefce8' }
-                    : { background: cfg.gradient, color: '#090704' }
-                }
+                    ? 'bg-white/[0.08] text-[#c9c3ba]'
+                    : isFeatured
+                      ? 'bg-[#e5c158] text-[#0b0a09] hover:bg-[#f0d06e]'
+                      : 'border border-white/[0.14] text-[#f5f3ee] hover:bg-white/[0.06]'
+                }`}
               >
-                {!user
-                  ? 'Sign In & Select'
+                {!canActivateDirectly
+                  ? 'Sign In to Select'
                   : isCurrent && entitlement?.cycle === cycle
                     ? 'Current Plan'
                     : isCurrent
                       ? `Switch to ${cycle}`
                       : isUpgrade
-                        ? `Upgrade to ${cfg.name}`
+                        ? `Activate ${cfg.name}`
                         : `Switch to ${cfg.name}`}
               </button>
             </div>
@@ -268,55 +247,64 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
         })}
       </div>
 
-      {/* Confirm Sandbox Checkout Modal */}
+      {/* Confirmation Sheet */}
       {confirmTier && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-          <div className="w-full max-w-md rounded-3xl border border-[#f5d77a]/40 bg-[#120b17] p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3">
-              <div
-                className="h-10 w-10 rounded-2xl flex items-center justify-center text-[#090704]"
-                style={{ background: VIP_TIERS[confirmTier].gradient }}
+        <div className="fixed inset-0 z-[120] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl border border-white/[0.12] bg-[#141218] p-6 space-y-5">
+            <div>
+              <h4 className="text-lg font-bold text-[#f5f3ee]">
+                Activate {VIP_TIERS[confirmTier].name}
+              </h4>
+              <p className="mt-1 text-xs text-[#9b968e] capitalize">
+                {cycle} billing · {isApkMode ? 'APK local test mode' : 'Sandbox checkout'}
+              </p>
+            </div>
+
+            <div className="divide-y divide-white/[0.08] border-y border-white/[0.08] text-xs">
+              <div className="py-3 flex justify-between">
+                <span className="text-[#9b968e]">Plan price</span>
+                <span className="font-semibold text-[#f5f3ee] tabular-nums">
+                  ₹{VIP_TIERS[confirmTier].pricingINR[cycle]}
+                </span>
+              </div>
+              <div className="py-3 flex justify-between">
+                <span className="text-[#9b968e]">Charged today</span>
+                <span className="font-semibold text-emerald-300 tabular-nums">₹0 · Test mode</span>
+              </div>
+              <div className="py-3 flex justify-between">
+                <span className="text-[#9b968e]">Verification</span>
+                <span className="font-medium text-[#e5c158]">
+                  {isApkMode ? 'On-device' : 'Server HMAC'}
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoRenewChoice}
+              onClick={() => setAutoRenewChoice((v) => !v)}
+              className="w-full flex min-h-[44px] items-center justify-between text-xs text-[#d4cfc7] cursor-pointer"
+            >
+              <span>Enable auto-renewal preference</span>
+              <span
+                className={`relative h-6 w-11 rounded-full transition-colors ${
+                  autoRenewChoice ? 'bg-[#e5c158]' : 'bg-white/[0.16]'
+                }`}
               >
-                {tierIcon(confirmTier)}
-              </div>
-              <div>
-                <h4 className="text-base font-extrabold text-[#fefce8]">
-                  Confirm {VIP_TIERS[confirmTier].name}
-                </h4>
-                <p className="text-xs text-[#cbbd9b] capitalize">{cycle} plan · Sandbox Checkout</p>
-              </div>
-            </div>
+                <span
+                  className={`absolute top-1 left-1 h-4 w-4 rounded-full bg-[#0b0a09] transition-transform ${
+                    autoRenewChoice ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </span>
+            </button>
 
-            <div className="rounded-2xl border border-white/10 bg-black/40 p-4 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-[#a89a7a]">Listed Plan Price</span>
-                <span className="font-bold text-[#fefce8]">₹{VIP_TIERS[confirmTier].pricingINR[cycle]}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#a89a7a]">Actual Charge Today</span>
-                <span className="font-bold text-emerald-300">₹0 (Test Mode)</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#a89a7a]">Security Verification</span>
-                <span className="font-semibold text-[#f5d77a]">Server HMAC Token</span>
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2.5 text-xs text-[#e5dcc5] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoRenewChoice}
-                onChange={(e) => setAutoRenewChoice(e.target.checked)}
-                className="h-4 w-4 accent-[#d4af37]"
-              />
-              Enable Auto-Renewal setting (manageable anytime)
-            </label>
-
-            <div className="flex gap-2.5 pt-1">
+            <div className="flex gap-3">
               <button
                 type="button"
                 onClick={() => setConfirmTier(null)}
-                className="flex-1 rounded-full border border-white/15 py-2.5 text-xs font-semibold text-[#e5dcc5] cursor-pointer hover:bg-white/5"
+                className="flex-1 min-h-[46px] rounded-xl border border-white/[0.14] text-sm font-medium text-[#f5f3ee] hover:bg-white/[0.06] cursor-pointer"
               >
                 Cancel
               </button>
@@ -324,49 +312,45 @@ export function VipPlansTab({ highlightTier }: VipPlansTabProps) {
                 type="button"
                 disabled={loading}
                 onClick={() => handleActivate(confirmTier)}
-                className="flex-1 rounded-full py-2.5 text-xs font-extrabold text-[#090704] cursor-pointer flex items-center justify-center gap-1.5"
-                style={{ background: VIP_TIERS[confirmTier].gradient }}
+                className="flex-1 min-h-[46px] rounded-xl bg-[#e5c158] text-sm font-semibold text-[#0b0a09] hover:bg-[#f0d06e] cursor-pointer inline-flex items-center justify-center gap-2"
               >
-                {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Activate VIP
+                {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                Confirm
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Payment History Ledger */}
-      <div className="rounded-3xl border border-white/10 bg-[#100b14]/80 p-5">
-        <div className="flex items-center gap-2 mb-4">
-          <Receipt className="h-4 w-4 text-[#f5d77a]" />
-          <h4 className="text-sm font-bold text-[#fefce8]">Payment History</h4>
-        </div>
-        {!user ? (
-          <p className="text-xs text-[#9c8ea8]">Sign in with Google to view your subscription ledger.</p>
+      {/* Payment Ledger */}
+      <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-6 space-y-4">
+        <h3 className="text-sm font-semibold text-[#f5f3ee]">Billing History</h3>
+        {!canActivateDirectly ? (
+          <p className="text-xs text-[#8f8980]">Sign in to view your membership receipts.</p>
         ) : payments.length === 0 ? (
-          <p className="text-xs text-[#9c8ea8]">No transactions yet. Activate a plan above to test!</p>
+          <p className="text-xs text-[#8f8980]">No activations yet. Select a plan above to start testing.</p>
         ) : (
-          <div className="space-y-2 max-h-60 overflow-y-auto vs-scroll pr-1">
+          <div className="divide-y divide-white/[0.06] max-h-64 overflow-y-auto vs-scroll">
             {payments.map((p) => (
               <div
                 key={p.id}
-                className="rounded-2xl border border-white/10 bg-black/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
               >
-                <div>
-                  <p className="font-bold text-[#fefce8] capitalize">
+                <div className="min-w-0">
+                  <p className="font-medium text-[#f5f3ee] capitalize">
                     VIP {p.planTier} · {p.cycle}
                   </p>
-                  <p className="text-[10px] font-mono text-[#9c8ea8]">{p.txRef}</p>
+                  <p className="text-[11px] font-mono text-[#7f7970] truncate">{p.txRef}</p>
                 </div>
-                <div className="text-right">
-                  <p className="font-bold text-[#f5d77a]">₹{p.amountINR}</p>
-                  <p className="text-[10px] uppercase text-emerald-300">{p.status}</p>
+                <div className="text-right tabular-nums">
+                  <p className="font-semibold text-[#e5c158]">₹{p.amountINR}</p>
+                  <p className="text-[11px] text-emerald-300 capitalize">{p.status}</p>
                 </div>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

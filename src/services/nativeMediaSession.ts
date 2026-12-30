@@ -2,6 +2,12 @@ import { MediaSession } from '@capgo/capacitor-media-session';
 import { ASSETS } from '../constants';
 import type { Track } from '../types';
 
+function isNativeApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
 function resolveAbsoluteArtwork(src?: string): string {
   const chosen = src || ASSETS.appIcon;
   if (/^https?:\/\//i.test(chosen)) return chosen;
@@ -18,19 +24,33 @@ function detectMimeType(url: string): string {
   return 'image/jpeg';
 }
 
+let lastMetadataPayload: {
+  title: string;
+  artist: string;
+  album: string;
+  artwork: Array<{ src: string; sizes: string; type: string }>;
+} | null = null;
+let nativeResyncTimer: number | null = null;
+
 export function updateMediaMetadata(track: Track): void {
   const artworkUrl = resolveAbsoluteArtwork(track.artwork);
   const type = detectMimeType(artworkUrl);
   const metadata = {
-    title: track.title,
-    artist: track.artist,
+    title: track.title || 'Vs Music',
+    artist: track.artist || 'Vs Music',
     album: track.album || 'Vs Music',
     artwork: [
-      { src: artworkUrl, sizes: '96x96', type },
       { src: artworkUrl, sizes: '256x256', type },
-      { src: artworkUrl, sizes: '512x512', type },
     ],
   };
+  lastMetadataPayload = metadata;
+
+  if (isNativeApp()) {
+    // Use ONLY the native Android MediaSessionService inside the APK so WebView
+    // never creates a second competing MediaSession that hides the notification.
+    MediaSession.setMetadata(metadata).catch(() => {});
+    return;
+  }
 
   MediaSession.setMetadata(metadata).catch(() => {});
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
@@ -43,7 +63,27 @@ export function updateMediaMetadata(track: Track): void {
 }
 
 export function updateMediaPlaybackState(state: 'playing' | 'paused' | 'none'): void {
+  if (nativeResyncTimer !== null) {
+    window.clearTimeout(nativeResyncTimer);
+    nativeResyncTimer = null;
+  }
+
   MediaSession.setPlaybackState({ playbackState: state }).catch(() => {});
+
+  if (isNativeApp()) {
+    // Re-send metadata shortly after starting foreground service so title, artist
+    // and cover always land even if the first call raced bindService().
+    if (state === 'playing' && lastMetadataPayload) {
+      const snap = lastMetadataPayload;
+      nativeResyncTimer = window.setTimeout(() => {
+        nativeResyncTimer = null;
+        MediaSession.setMetadata(snap).catch(() => {});
+        MediaSession.setPlaybackState({ playbackState: 'playing' }).catch(() => {});
+      }, 650);
+    }
+    return;
+  }
+
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
     try {
       navigator.mediaSession.playbackState = state;
@@ -66,6 +106,9 @@ export function updateMediaPositionState(
     playbackRate: playbackRate > 0 ? playbackRate : 1,
   };
   MediaSession.setPositionState(payload).catch(() => {});
+
+  if (isNativeApp()) return;
+
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
     try {
       navigator.mediaSession.setPositionState(payload);
@@ -87,6 +130,7 @@ export interface MediaActionCallbacks {
 }
 
 export function registerMediaActionHandlers(cb: MediaActionCallbacks): void {
+  const native = isNativeApp();
   const safeSet = (
     action:
       | 'play'
@@ -100,7 +144,7 @@ export function registerMediaActionHandlers(cb: MediaActionCallbacks): void {
     handler: (details: { seekTime?: number | null; seekOffset?: number | null }) => void
   ) => {
     MediaSession.setActionHandler({ action }, handler).catch(() => {
-      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      if (!native && typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
         try {
           navigator.mediaSession.setActionHandler(action, handler as MediaSessionActionHandler);
         } catch {

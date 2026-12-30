@@ -72,6 +72,9 @@ interface FullPlayerModalProps {
   onCycleSleepTimer: () => void;
   onCycleABLoop: () => void;
   onStartArtistRadio: () => void;
+  playerBgCss?: string;
+  customAlbumArt?: string;
+  karaokeMode?: boolean;
 }
 
 export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
@@ -118,6 +121,9 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
   onCycleSleepTimer,
   onCycleABLoop,
   onStartArtistRadio,
+  playerBgCss,
+  customAlbumArt,
+  karaokeMode = false,
 }) => {
   const [viewMode, setViewMode] = useState<'artwork' | 'vinyl' | 'lyrics'>('artwork');
   const [noteDraft, setNoteDraft] = useState(songNote);
@@ -175,11 +181,18 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
       ? `Set B (${formatTime(abLoop.a)})`
       : 'A-B Loop';
 
+  const resolvedBg =
+    playerBgCss || `radial-gradient(circle at 50% 10%, ${theme.glow1}, ${theme.bg} 62%)`;
+  const effectiveArtwork =
+    customAlbumArt && /^https?:\/\//i.test(customAlbumArt.trim())
+      ? customAlbumArt.trim()
+      : track.artwork;
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col overflow-y-auto vs-scroll vs-safe-top vs-safe-bottom"
       style={{
-        background: `radial-gradient(circle at 50% 10%, ${theme.glow1}, ${theme.bg} 62%)`,
+        background: resolvedBg,
         color: 'var(--vs-text)',
       }}
       role="dialog"
@@ -271,10 +284,10 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
                         onClick={() => onSeek(Math.max(0, line.time - lyricsOffset))}
                         className="block w-full text-center transition-all duration-150 focus:outline-none"
                         style={{
-                          color: active ? 'var(--vs-accent)' : 'var(--vs-muted)',
-                          fontSize: active ? '20px' : '15px',
-                          fontWeight: active ? 700 : 500,
-                          opacity: active ? 1 : 0.72,
+                          color: active ? (karaokeMode ? '#f5d77a' : 'var(--vs-accent)') : 'var(--vs-muted)',
+                          fontSize: active ? (karaokeMode ? '23px' : '20px') : '15px',
+                          fontWeight: active ? (karaokeMode ? 800 : 700) : 500,
+                          opacity: active ? 1 : karaokeMode ? 0.45 : 0.72,
                         }}
                       >
                         {line.text}
@@ -306,7 +319,7 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
                 }}
               >
                 <Artwork
-                  src={track.artwork}
+                  src={effectiveArtwork}
                   alt={track.title}
                   className="w-32 h-32 sm:w-40 sm:h-40 rounded-full border-4 border-black/70"
                 />
@@ -315,7 +328,7 @@ export const FullPlayerModal: React.FC<FullPlayerModalProps> = ({
             </div>
           ) : (
             <Artwork
-              src={track.artwork}
+              src={effectiveArtwork}
               alt={track.title}
               className="w-64 h-64 sm:w-80 sm:h-80 rounded-2xl shadow-2xl"
             />

@@ -12,7 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { Users, Radio, Send, LogOut, Plus, Copy, Check } from 'lucide-react';
+import { Send, LogOut, Plus, Copy, Check } from 'lucide-react';
 import { db } from '../../lib/firebase';
 import { useVip } from '../../context/VipContext';
 import { VipLockGate } from './VipLockGate';
@@ -27,7 +27,7 @@ interface VipRoomsTabProps {
 }
 
 export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeClick }: VipRoomsTabProps) {
-  const { user, hasTier } = useVip();
+  const { user, hasTier, isApkMode } = useVip();
   const canRooms = hasTier('diamond');
   const [roomName, setRoomName] = useState('Vs Music Night Lounge');
   const [joinCode, setJoinCode] = useState('');
@@ -37,7 +37,6 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
   const [status, setStatus] = useState('');
   const [copied, setCopied] = useState(false);
 
-  // Subscribe to room updates & chat messages when inside a room
   useEffect(() => {
     if (!activeRoom) return;
     const roomUnsub = onSnapshot(doc(db, 'listeningRooms', activeRoom.id), (snap) => {
@@ -62,7 +61,6 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
     };
   }, [activeRoom?.id]);
 
-  // Host syncs current track state cleanly
   useEffect(() => {
     if (!activeRoom || !user || activeRoom.hostUid !== user.uid || !currentTrack) return;
     updateDoc(doc(db, 'listeningRooms', activeRoom.id), {
@@ -81,15 +79,22 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
     return (
       <VipLockGate
         requiredTier="diamond"
-        featureName="Live VIP Listening Room with Friends"
-        description="Create a private code room, sync tracks live with friends, and chat in real time over Firestore."
+        featureName="Live Listening Rooms"
+        description="Host a private room code, sync songs live with friends, and chat together in real time."
         onUpgradeClick={onUpgradeClick}
       />
     );
   }
 
   const handleCreateRoom = async () => {
-    if (!user) return;
+    if (isApkMode) {
+      setStatus('Listening Rooms web app link par chalte hain — APK me offline mode active hai.');
+      return;
+    }
+    if (!user) {
+      setStatus('Room banane ke liye pehle Google se Sign In karein.');
+      return;
+    }
     setStatus('');
     const code = Math.random().toString(36).slice(2, 8).toUpperCase().replace(/[^A-Z0-9]/g, 'X');
     const roomId = `room-${code.toLowerCase()}-${Date.now().toString(36)}`;
@@ -130,6 +135,10 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
   };
 
   const handleJoinRoom = async () => {
+    if (isApkMode) {
+      setStatus('Listening Rooms web app link par chalte hain — APK me offline mode active hai.');
+      return;
+    }
     const clean = joinCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!clean) return;
     setStatus('');
@@ -174,67 +183,69 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
 
   return (
     <div className="space-y-5">
+      {isApkMode && (
+        <div className="rounded-2xl border border-[#e5c158]/25 bg-[#151218] px-4 py-3 text-xs text-[#e6d5a3]">
+          Listening Rooms web app link (<span className="font-mono">ais-pre...</span>) par chalte hain — APK me offline VIP mode active hai.
+        </div>
+      )}
+
       {!activeRoom ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="rounded-3xl border border-purple-400/30 bg-[#120b1f]/90 p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <Radio className="h-4 w-4 text-[#f5d77a]" />
-              <h3 className="text-sm font-extrabold text-[#fefce8]">Host a Listening Room</h3>
+          <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-6 space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-[#f5f3ee]">Host a Room</h3>
+              <p className="text-xs text-[#8f8980] mt-0.5">Share the 6-character code with friends.</p>
             </div>
             <input
               type="text"
               value={roomName}
               onChange={(e) => setRoomName(e.target.value)}
               placeholder="Room name"
-              className="w-full rounded-2xl border border-white/15 bg-black/45 px-4 py-2.5 text-xs text-white outline-none focus:border-[#f5d77a]"
+              className="w-full min-h-[46px] rounded-xl border border-white/[0.12] bg-black/40 px-4 text-sm text-white outline-none focus:border-[#e5c158]"
             />
             <button
               type="button"
               onClick={handleCreateRoom}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-full py-2.5 text-xs font-extrabold text-[#090704] cursor-pointer"
-              style={{ background: 'linear-gradient(135deg, #c084fc, #f5d77a)' }}
+              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#e5c158] text-sm font-semibold text-[#0b0a09] hover:bg-[#f0d06e] cursor-pointer"
             >
-              <Plus className="h-4 w-4" /> Create Live Room
+              <Plus className="h-4 w-4" /> Create Room
             </button>
-          </div>
+          </section>
 
-          <div className="rounded-3xl border border-white/10 bg-[#0e0914]/90 p-5 space-y-3">
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-[#c4b5fd]" />
-              <h3 className="text-sm font-extrabold text-[#fefce8]">Join Friend&apos;s Room</h3>
+          <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-6 space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-[#f5f3ee]">Join a Room</h3>
+              <p className="text-xs text-[#8f8980] mt-0.5">Enter a friend&apos;s live session code.</p>
             </div>
             <input
               type="text"
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              placeholder="Enter 6-char room code"
-              className="w-full rounded-2xl border border-white/15 bg-black/45 px-4 py-2.5 text-xs font-mono uppercase tracking-widest text-white outline-none focus:border-[#f5d77a]"
+              placeholder="6-char room code"
+              className="w-full min-h-[46px] rounded-xl border border-white/[0.12] bg-black/40 px-4 text-sm font-mono uppercase tracking-widest text-white outline-none focus:border-[#e5c158]"
             />
             <button
               type="button"
               onClick={handleJoinRoom}
-              className="w-full rounded-full border border-[#f5d77a]/40 bg-[#d4af37]/15 py-2.5 text-xs font-bold text-[#f5d77a] cursor-pointer hover:bg-[#d4af37]/25"
+              className="w-full min-h-[46px] rounded-xl border border-white/[0.14] text-sm font-medium text-[#f5f3ee] hover:bg-white/[0.06] cursor-pointer"
             >
-              Join Live Room
+              Join Room
             </button>
-          </div>
+          </section>
           {status && <p className="md:col-span-2 text-xs text-rose-300">{status}</p>}
         </div>
       ) : (
-        <div className="rounded-3xl border border-[#f5d77a]/30 bg-[#100a18]/95 p-5 space-y-4">
+        <section className="rounded-3xl border border-white/[0.1] bg-[#121016] p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                <h3 className="text-base font-extrabold text-[#fefce8]">{activeRoom.name}</h3>
-              </div>
-              <p className="text-xs text-[#b8a8c7]">Host: {activeRoom.hostName}</p>
+              <h3 className="text-lg font-bold text-[#f5f3ee]">{activeRoom.name}</h3>
+              <p className="text-xs text-[#8f8980]">Live · Host: {activeRoom.hostName}</p>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleCopyCode}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#f5d77a]/40 bg-black/40 px-3.5 py-1.5 text-xs font-mono font-bold text-[#f5d77a] cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#e5c158]/35 bg-black/40 px-3.5 text-xs font-mono font-semibold text-[#e5c158] cursor-pointer"
               >
                 {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                 {activeRoom.code}
@@ -245,22 +256,22 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
                   setActiveRoom(null);
                   setMessages([]);
                 }}
-                className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-white/[0.12] px-3.5 text-xs font-medium text-[#f5f3ee] hover:bg-white/[0.06] cursor-pointer"
               >
                 <LogOut className="h-3.5 w-3.5" /> Leave
               </button>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-white/10 bg-black/40 p-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-[#f5d77a]">
-                Now Synced {activeRoom.isPlaying ? '· Playing' : '· Paused'}
+          <div className="rounded-2xl border border-white/[0.08] bg-black/35 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs text-[#e5c158]">
+                Synced · {activeRoom.isPlaying ? 'Playing' : 'Paused'}
               </p>
-              <p className="text-sm font-bold text-[#fefce8] mt-0.5">
+              <p className="text-sm font-semibold text-[#f5f3ee] mt-0.5 truncate">
                 {activeRoom.currentTrackTitle || 'Host has not picked a song yet'}
               </p>
-              <p className="text-xs text-[#cbbd9b]">{activeRoom.currentTrackArtist}</p>
+              <p className="text-xs text-[#9b968e] truncate">{activeRoom.currentTrackArtist}</p>
             </div>
             {activeRoom.currentTrackTitle && activeRoom.hostUid !== user?.uid && (
               <button
@@ -268,22 +279,21 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
                 onClick={() =>
                   onPlayQuery(`${activeRoom.currentTrackTitle} ${activeRoom.currentTrackArtist || ''}`)
                 }
-                className="rounded-full px-4 py-1.5 text-xs font-extrabold text-[#090704] cursor-pointer"
-                style={{ background: 'linear-gradient(135deg, #d4af37, #f5d77a)' }}
+                className="min-h-[40px] rounded-xl bg-[#e5c158] px-4 text-xs font-semibold text-[#0b0a09] cursor-pointer"
               >
                 Sync &amp; Listen
               </button>
             )}
           </div>
 
-          <div className="h-56 overflow-y-auto vs-scroll space-y-2 rounded-2xl border border-white/10 bg-black/35 p-3">
+          <div className="h-56 overflow-y-auto vs-scroll space-y-2 rounded-2xl border border-white/[0.06] bg-black/30 p-4">
             {messages.length === 0 ? (
-              <p className="text-xs text-[#8e829c] text-center py-8">Say hello to start the party chat!</p>
+              <p className="text-xs text-[#8f8980] text-center py-8">Say hello to start chatting.</p>
             ) : (
               messages.map((m) => (
                 <div key={m.id} className="text-xs">
-                  <span className="font-bold text-[#f5d77a]">{m.senderName}: </span>
-                  <span className="text-[#fefce8]">{m.text}</span>
+                  <span className="font-semibold text-[#e5c158]">{m.senderName}: </span>
+                  <span className="text-[#f5f3ee]">{m.text}</span>
                 </div>
               ))
             )}
@@ -295,20 +305,19 @@ export function VipRoomsTab({ currentTrack, isPlaying, onPlayQuery, onUpgradeCli
               value={chatText}
               onChange={(e) => setChatText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendMsg()}
-              placeholder="Send a live message to the room…"
-              className="flex-1 rounded-full border border-white/15 bg-black/50 px-4 py-2.5 text-xs text-white outline-none focus:border-[#f5d77a]"
+              placeholder="Send a message…"
+              className="flex-1 min-h-[46px] rounded-xl border border-white/[0.12] bg-black/40 px-4 text-sm text-white outline-none focus:border-[#e5c158]"
             />
             <button
               type="button"
               onClick={handleSendMsg}
-              className="h-10 w-10 rounded-full flex items-center justify-center text-[#090704] cursor-pointer"
-              style={{ background: 'linear-gradient(135deg, #d4af37, #f5d77a)' }}
+              className="h-[46px] w-[46px] shrink-0 rounded-xl bg-[#e5c158] flex items-center justify-center text-[#0b0a09] cursor-pointer"
               aria-label="Send message"
             >
               <Send className="h-4 w-4" />
             </button>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

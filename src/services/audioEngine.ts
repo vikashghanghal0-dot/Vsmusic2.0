@@ -44,6 +44,7 @@ class AudioEngine {
 
   private spatialMode: SpatialMode = 'off';
   private reverbActive = false;
+  private userBassBoostDb = 0;
   private reverbConnected = false;
   private delayConnected = false;
   private graphReady = false;
@@ -62,10 +63,17 @@ class AudioEngine {
       if (!AudioCtx) return null;
       this.ctx = new AudioCtx({ latencyHint: 'playback' });
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  public resumeIfSuspended(): void {
+    if (!this.ctx) return;
+    if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   /**
@@ -381,13 +389,24 @@ class AudioEngine {
   }
 
   public setBassBoostDb(db: number): void {
-    if (!this.bassBoost4D || !this.ctx) return;
     const clamped = Math.max(0, Math.min(8, db));
-    try {
-      this.bassBoost4D.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.05);
-    } catch {
-      // ignore
+    this.userBassBoostDb = clamped;
+    this.syncAudioFX();
+    if (this.bassBoost4D && this.ctx && this.spatialMode === 'off' && !this.reverbActive) {
+      try {
+        this.bassBoost4D.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.05);
+      } catch {
+        // ignore
+      }
     }
+  }
+
+  public getBassBoostDb(): number {
+    return this.userBassBoostDb;
+  }
+
+  public getEQGains(): [number, number, number, number, number] {
+    return [...this.eqGains] as [number, number, number, number, number];
   }
 
   public setSpatialMode(mode: SpatialMode): void {
@@ -435,7 +454,7 @@ class AudioEngine {
       this.dryGain.gain.setTargetAtTime(1.0, now, 0.05);
       this.wetGain.gain.setTargetAtTime(0.0, now, 0.05);
       this.delayWetGain.gain.setTargetAtTime(0.0, now, 0.05);
-      this.bassBoost4D.gain.setTargetAtTime(0.0, now, 0.06);
+      this.bassBoost4D.gain.setTargetAtTime(this.userBassBoostDb, now, 0.06);
 
       this.disconnectTimer = window.setTimeout(() => {
         this.disconnectTimer = null;
@@ -461,7 +480,7 @@ class AudioEngine {
       this.dryGain.gain.setTargetAtTime(0.88, now, 0.08);
       this.delayWetGain.gain.setTargetAtTime(needReverb ? 0.18 : 0.22, now, 0.08);
       this.wetGain.gain.setTargetAtTime(needReverb ? 0.28 : 0.0, now, 0.08);
-      this.bassBoost4D.gain.setTargetAtTime(1.2, now, 0.08);
+      this.bassBoost4D.gain.setTargetAtTime(Math.min(10, 1.2 + this.userBassBoostDb), now, 0.08);
 
       // 0.12 Hz = ~8.3s silky full 360° orbit around the head
       this.startSpatialLfos(0.12, 0.88, 3600, 14500);
@@ -478,7 +497,7 @@ class AudioEngine {
       this.dryGain.gain.setTargetAtTime(0.85, now, 0.08);
       this.delayWetGain.gain.setTargetAtTime(0.28, now, 0.08);
       this.wetGain.gain.setTargetAtTime(needReverb ? 0.3 : 0.0, now, 0.08);
-      this.bassBoost4D.gain.setTargetAtTime(2.2, now, 0.08);
+      this.bassBoost4D.gain.setTargetAtTime(Math.min(10, 2.2 + this.userBassBoostDb), now, 0.08);
 
       // 0.085 Hz = ~11.7s gentle concert-hall stereo breathing
       this.startSpatialLfos(0.085, 0.56, 2200, 15800);
@@ -498,7 +517,7 @@ class AudioEngine {
     this.dryGain.gain.setTargetAtTime(0.86, now, 0.08);
     this.wetGain.gain.setTargetAtTime(0.32, now, 0.08);
     this.delayWetGain.gain.setTargetAtTime(0.08, now, 0.08);
-    this.bassBoost4D.gain.setTargetAtTime(1.5, now, 0.08);
+    this.bassBoost4D.gain.setTargetAtTime(Math.min(10, 1.5 + this.userBassBoostDb), now, 0.08);
   }
 
   public getFrequencyData(target: Uint8Array): boolean {

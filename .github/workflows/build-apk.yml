@@ -226,11 +226,11 @@ jobs:
             '
           fi
 
-          # Enhance @capgo/capacitor-media-session for Spotify-grade Dynamic Island / Live Updates / Now Bar / dynamicSpot
+          # Enhance @capgo/capacitor-media-session safely (fixes missing notification & Binder overflow on Android 10-16)
           node -e '
             const fs = require("fs");
 
-            // 1) Patch MediaSessionPlugin.java so slow/failed artwork fetches never stall capsule updates
+            // 1) Patch MediaSessionPlugin.java: add safe 3s HTTP timeouts + downscale artwork <= 256px
             const pluginPath = "node_modules/@capgo/capacitor-media-session/android/src/main/java/com/capgo/mediasession/MediaSessionPlugin.java";
             if (fs.existsSync(pluginPath)) {
               let pCode = fs.readFileSync(pluginPath, "utf8");
@@ -239,27 +239,33 @@ jobs:
                   "connection.setDoInput(true);",
                   "connection.setDoInput(true);\n            connection.setConnectTimeout(3000);\n            connection.setReadTimeout(3000);"
                 );
-                fs.writeFileSync(pluginPath, pCode);
-                console.log("Patched MediaSessionPlugin.java with safe artwork HTTP timeouts.");
               }
+              if (!pCode.includes("Bitmap.createScaledBitmap")) {
+                pCode = pCode.replace(
+                  "return BitmapFactory.decodeStream(inputStream);",
+                  "Bitmap decoded = BitmapFactory.decodeStream(inputStream);\n                if (decoded != null && (decoded.getWidth() > 256 || decoded.getHeight() > 256)) {\n                    Bitmap small = Bitmap.createScaledBitmap(decoded, 256, 256, true);\n                    decoded.recycle();\n                    return small;\n                }\n                return decoded;"
+                );
+              }
+              fs.writeFileSync(pluginPath, pCode);
+              console.log("Patched MediaSessionPlugin.java (timeouts + safe 256px artwork).");
             }
 
-            // 2) Patch MediaSessionService.java with fresh IMPORTANCE_DEFAULT silent channel, full Spotify-style metadata, AudioFocus & Android 16 Live Updates promotion
+            // 2) Patch MediaSessionService.java cleanly (no 3MB Binder overflow, no AudioFocus fight with WebView, fresh silent channel)
             const path = "node_modules/@capgo/capacitor-media-session/android/src/main/java/com/capgo/mediasession/MediaSessionService.java";
             if (!fs.existsSync(path)) {
               console.log("MediaSessionService.java not found, skipping patch");
               process.exit(0);
             }
             let code = fs.readFileSync(path, "utf8");
-            if (code.includes("vs_music_live_playback")) {
-              console.log("MediaSessionService already upgraded");
+            if (code.includes("vs_music_media_v3")) {
+              console.log("MediaSessionService already patched (v3)");
               process.exit(0);
             }
 
-            // Fresh channel ID so phones with older cached IMPORTANCE_LOW "playback" channel upgrade immediately
+            // Fresh channel ID so phones with older cached silent/blocked channels recreate it cleanly
             code = code.replace(
               "private static final String CHANNEL_ID = \"playback\";",
-              "private static final String CHANNEL_ID = \"vs_music_live_playback\";"
+              "private static final String CHANNEL_ID = \"vs_music_media_v3\";"
             );
             code = code.replace(
               "new MediaSessionCompat(this, \"CapgoMediaSession\")",
@@ -267,11 +273,11 @@ jobs:
             );
             code = code.replace(
               "import android.graphics.Bitmap;",
-              "import android.graphics.Bitmap;\nimport android.graphics.Canvas;\nimport android.graphics.drawable.BitmapDrawable;\nimport android.graphics.drawable.Drawable;\nimport android.media.AudioAttributes;\nimport android.media.AudioFocusRequest;\nimport android.media.AudioManager;"
+              "import android.graphics.Bitmap;\nimport android.graphics.Canvas;\nimport android.graphics.drawable.BitmapDrawable;\nimport android.graphics.drawable.Drawable;\nimport android.os.PowerManager;"
             );
             code = code.replace(
               "private MediaSessionPlugin plugin;",
-              "private MediaSessionPlugin plugin;\n    private AudioManager audioManager;\n    private AudioFocusRequest audioFocusRequest;\n    private Bitmap appIconBitmap;\n\n    private Bitmap getFallbackArtwork() {\n        if (appIconBitmap != null) return appIconBitmap;\n        try {\n            Drawable d = getPackageManager().getApplicationIcon(getApplicationInfo());\n            if (d instanceof BitmapDrawable) {\n                appIconBitmap = ((BitmapDrawable) d).getBitmap();\n                return appIconBitmap;\n            }\n            int w = Math.max(192, d.getIntrinsicWidth());\n            int h = Math.max(192, d.getIntrinsicHeight());\n            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);\n            Canvas canvas = new Canvas(bmp);\n            d.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());\n            d.draw(canvas);\n            appIconBitmap = bmp;\n            return appIconBitmap;\n        } catch (Exception e) {\n            return null;\n        }\n    }\n\n    private void requestFocusIfPlaying() {\n        if (audioManager == null) {\n            audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);\n        }\n        if (audioManager == null) return;\n        if (playbackState == PlaybackStateCompat.STATE_PLAYING) {\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {\n                if (audioFocusRequest == null) {\n                    AudioAttributes attrs = new AudioAttributes.Builder()\n                        .setUsage(AudioAttributes.USAGE_MEDIA)\n                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)\n                        .build();\n                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)\n                        .setAudioAttributes(attrs)\n                        .setAcceptsDelayedFocusGain(false)\n                        .build();\n                }\n                audioManager.requestAudioFocus(audioFocusRequest);\n            } else {\n                audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);\n            }\n        } else if (playbackState == PlaybackStateCompat.STATE_NONE) {\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {\n                audioManager.abandonAudioFocusRequest(audioFocusRequest);\n            }\n        }\n    }\n\n    private void promoteIfSupported(NotificationCompat.Builder builder) {\n        if (Build.VERSION.SDK_INT >= 36) {\n            try {\n                java.lang.reflect.Method m = builder.getClass().getMethod(\"setRequestPromotedOngoing\", boolean.class);\n                m.invoke(builder, true);\n            } catch (Throwable ignored) {}\n        }\n    }"
+              "private MediaSessionPlugin plugin;\n    private Bitmap appIconBitmap;\n    private PowerManager.WakeLock playbackWakeLock;\n\n    private void updateWakeLock(boolean active) {\n        try {\n            if (active) {\n                if (playbackWakeLock == null) {\n                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);\n                    if (pm != null) {\n                        playbackWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, \"VsMusic::PlaybackWakeLock\");\n                        playbackWakeLock.setReferenceCounted(false);\n                    }\n                }\n                if (playbackWakeLock != null && !playbackWakeLock.isHeld()) {\n                    playbackWakeLock.acquire(4L * 60L * 60L * 1000L);\n                }\n            } else if (playbackWakeLock != null && playbackWakeLock.isHeld()) {\n                playbackWakeLock.release();\n            }\n        } catch (Throwable ignored) {}\n    }\n\n    private Bitmap safeSmallArtwork(Bitmap raw) {\n        Bitmap src = raw;\n        if (src == null) {\n            if (appIconBitmap != null) return appIconBitmap;\n            try {\n                Drawable d = getPackageManager().getApplicationIcon(getApplicationInfo());\n                if (d instanceof BitmapDrawable && ((BitmapDrawable) d).getBitmap() != null) {\n                    src = ((BitmapDrawable) d).getBitmap();\n                } else {\n                    Bitmap bmp = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888);\n                    Canvas canvas = new Canvas(bmp);\n                    d.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());\n                    d.draw(canvas);\n                    src = bmp;\n                }\n                appIconBitmap = src.getWidth() > 192 || src.getHeight() > 192\n                    ? Bitmap.createScaledBitmap(src, 192, 192, true)\n                    : src;\n                return appIconBitmap;\n            } catch (Throwable ignored) {\n                return null;\n            }\n        }\n        try {\n            if (src.getWidth() > 256 || src.getHeight() > 256) {\n                return Bitmap.createScaledBitmap(src, 256, 256, true);\n            }\n            return src;\n        } catch (Throwable ignored) {\n            return null;\n        }\n    }\n\n    private void promoteIfSupported(NotificationCompat.Builder builder) {\n        if (Build.VERSION.SDK_INT >= 36) {\n            try {\n                java.lang.reflect.Method m = builder.getClass().getMethod(\"setRequestPromotedOngoing\", boolean.class);\n                m.invoke(builder, true);\n            } catch (Throwable ignored) {}\n        }\n    }"
             );
             code = code.replace(
               "mediaSession.setActive(true);",
@@ -283,30 +289,31 @@ jobs:
             );
             code = code.replace(
               "notificationManager.createNotificationChannel(channel);",
-              "channel.setDescription(\"Shows active song controls on Dynamic Island, lock screen, and notification shade\");\n            channel.setShowBadge(false);\n            channel.setSound(null, null);\n            channel.enableVibration(false);\n            channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);\n            notificationManager.createNotificationChannel(channel);"
+              "channel.setDescription(\"Media playback controls for Vs Music\");\n            channel.setShowBadge(false);\n            channel.setSound(null, null);\n            channel.enableVibration(false);\n            channel.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);\n            notificationManager.createNotificationChannel(channel);"
             );
             code = code.replace(
               ".setVisibility(NotificationCompat.VISIBILITY_PUBLIC);",
-              ".setCategory(NotificationCompat.CATEGORY_TRANSPORT)\n            .setColor(0xFFFF2E6E)\n            .setShowWhen(false)\n            .setOnlyAlertOnce(true)\n            .setPriority(NotificationCompat.PRIORITY_DEFAULT)\n            .setColorized(true)\n            .setOngoing(true)\n            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);\n        promoteIfSupported(notificationBuilder);"
+              ".setContentTitle(\"Vs Music\")\n            .setContentText(\"Playing audio\")\n            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)\n            .setShowWhen(false)\n            .setOnlyAlertOnce(true)\n            .setPriority(NotificationCompat.PRIORITY_DEFAULT)\n            .setOngoing(true)\n            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC);\n        promoteIfSupported(notificationBuilder);"
             );
             code = code.replace(
               "public void destroy() {\n        stopForeground(true);\n        stopSelf();\n    }",
-              "public void destroy() {\n        try {\n            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioManager != null && audioFocusRequest != null) {\n                audioManager.abandonAudioFocusRequest(audioFocusRequest);\n            }\n        } catch (Throwable ignored) {}\n        if (mediaSession != null) {\n            mediaSession.setActive(false);\n        }\n        stopForeground(true);\n        stopSelf();\n    }"
+              "public void destroy() {\n        updateWakeLock(false);\n        if (mediaSession != null) {\n            try { mediaSession.setActive(false); } catch (Throwable ignored) {}\n        }\n        stopForeground(true);\n        stopSelf();\n    }"
             );
+            // Put ONLY ONE scaled <=256px bitmap in MediaMetadata to stay safely under Android 1MB Binder limit!
             code = code.replace(
               ".putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork)",
-              ".putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID, title + \"|\" + artist)\n                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ARTIST, artist)\n                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title)\n                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, artist)\n                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION, album)\n                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork != null ? artwork : getFallbackArtwork())\n                .putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artwork != null ? artwork : getFallbackArtwork())\n                .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, artwork != null ? artwork : getFallbackArtwork())"
+              ".putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title != null && !title.isEmpty() ? title : \"Vs Music\")\n                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, artist != null ? artist : \"\")\n                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, safeSmallArtwork(artwork))"
             );
             code = code.replace(
               "notificationBuilder.setContentTitle(title).setContentText(artist + \" - \" + album).setLargeIcon(artwork);",
-              "String subtitle = (album != null && !album.isEmpty() && !\"Vs Music\".equals(album)) ? (artist + \" - \" + album) : artist;\n            Bitmap displayArt = artwork != null ? artwork : getFallbackArtwork();\n            notificationBuilder.setContentTitle(title).setContentText(subtitle).setLargeIcon(displayArt).setOngoing(playbackState == PlaybackStateCompat.STATE_PLAYING);\n            promoteIfSupported(notificationBuilder);"
+              "String safeTitle = (title != null && !title.isEmpty()) ? title : \"Vs Music\";\n            String subtitle = (album != null && !album.isEmpty() && !\"Vs Music\".equals(album)) ? (artist + \" - \" + album) : (artist != null && !artist.isEmpty() ? artist : \"Now Playing\");\n            notificationBuilder.setContentTitle(safeTitle).setContentText(subtitle).setLargeIcon(safeSmallArtwork(artwork)).setOngoing(playbackState == PlaybackStateCompat.STATE_PLAYING);\n            promoteIfSupported(notificationBuilder);"
             );
             code = code.replace(
               "mediaSession.setPlaybackState(playbackStateBuilder.build());\n            playbackStateUpdate = false;",
-              "if (playbackState == PlaybackStateCompat.STATE_PLAYING && !mediaSession.isActive()) {\n                mediaSession.setActive(true);\n            }\n            mediaSession.setPlaybackState(playbackStateBuilder.build());\n            requestFocusIfPlaying();\n            notificationUpdate = true;\n            playbackStateUpdate = false;"
+              "updateWakeLock(playbackState == PlaybackStateCompat.STATE_PLAYING);\n            if (playbackState == PlaybackStateCompat.STATE_PLAYING && !mediaSession.isActive()) {\n                mediaSession.setActive(true);\n            }\n            mediaSession.setPlaybackState(playbackStateBuilder.build());\n            notificationUpdate = true;\n            playbackStateUpdate = false;"
             );
             fs.writeFileSync(path, code);
-            console.log("Upgraded MediaSessionService.java for Spotify-grade Dynamic Island / Live Updates!");
+            console.log("Patched MediaSessionService.java (v3 - Binder-safe, WakeLock & WebView-friendly)!");
           '
 
       - name: Set Android versionCode / versionName and check release signing secrets

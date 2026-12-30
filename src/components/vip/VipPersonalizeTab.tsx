@@ -1,15 +1,5 @@
 import { useState } from 'react';
-import {
-  Palette,
-  Image as ImageIcon,
-  Smartphone,
-  Moon,
-  Headphones,
-  Check,
-  Lock,
-  Send,
-  Tag,
-} from 'lucide-react';
+import { Check, Lock, Send } from 'lucide-react';
 import {
   EXCLUSIVE_VIP_THEMES,
   VIP_APP_ICONS,
@@ -45,7 +35,7 @@ export function VipPersonalizeTab({
   onSetSleepTimer,
   onUpgradeClick,
 }: VipPersonalizeTabProps) {
-  const { hasTier, profile, savePreferences, supportTickets, submitSupportTicket } = useVip();
+  const { hasTier, profile, savePreferences, supportTickets, submitSupportTicket, isApkMode } = useVip();
   const [catInput, setCatInput] = useState('');
   const [categories, setCategories] = useState<string[]>(
     profile?.customCategories?.length ? profile.customCategories : ['Trending', 'Late Night', 'Gym Bass'],
@@ -53,6 +43,8 @@ export function VipPersonalizeTab({
   const [subject, setSubject] = useState('');
   const [ticketMsg, setTicketMsg] = useState('');
   const [ticketStatus, setTicketStatus] = useState('');
+
+  const safeCustomArt = /^https?:\/\//i.test(customAlbumArt.trim()) ? customAlbumArt.trim() : '';
 
   const addCategory = async () => {
     const clean = catInput.trim().slice(0, 24);
@@ -78,19 +70,19 @@ export function VipPersonalizeTab({
     if (ok) {
       setSubject('');
       setTicketMsg('');
-      setTicketStatus('Priority ticket submitted! Track its status below.');
+      setTicketStatus(isApkMode ? 'Ticket saved on this device.' : 'Ticket submitted. Status shown below.');
     }
   };
 
   return (
     <div className="space-y-6">
       {/* Exclusive VIP Themes */}
-      <div className="rounded-3xl border border-white/10 bg-[#0e0914]/90 p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Palette className="h-4 w-4 text-[#f5d77a]" />
-          <h3 className="text-sm font-extrabold text-[#fefce8]">Exclusive VIP Themes</h3>
+      <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-6 space-y-4">
+        <div>
+          <h3 className="text-base font-bold text-[#f5f3ee]">Exclusive Themes</h3>
+          <p className="text-xs text-[#8f8980] mt-0.5">Instant full-app palette switch.</p>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           {EXCLUSIVE_VIP_THEMES.map((t) => {
             const unlocked = hasTier(t.requiredTier);
             const active = activeThemeId === t.id;
@@ -104,9 +96,9 @@ export function VipPersonalizeTab({
                   savePreferences({ customThemeId: t.id });
                 }}
                 className={`rounded-2xl border p-4 text-left cursor-pointer transition-all ${
-                  active ? 'border-[#f5d77a] shadow-[0_0_20px_rgba(212,175,55,0.2)]' : 'border-white/10 hover:border-white/25'
+                  active ? 'border-[#e5c158]' : 'border-white/[0.08] hover:border-white/[0.2]'
                 }`}
-                style={{ background: `linear-gradient(135deg, ${t.bg} 0%, ${t.bgElevated} 60%, ${t.glow1} 100%)` }}
+                style={{ background: `linear-gradient(135deg, ${t.bg} 0%, ${t.bgElevated} 68%, ${t.glow1} 100%)` }}
               >
                 <div className="flex items-center justify-between">
                   <div className="flex gap-1.5">
@@ -114,27 +106,27 @@ export function VipPersonalizeTab({
                     <span className="h-3.5 w-3.5 rounded-full" style={{ background: t.accent2 }} />
                   </div>
                   {active ? (
-                    <Check className="h-4 w-4 text-[#f5d77a]" />
+                    <Check className="h-4 w-4 text-[#e5c158]" />
                   ) : !unlocked ? (
-                    <Lock className="h-3.5 w-3.5 text-[#f5d77a]" />
+                    <Lock className="h-3.5 w-3.5 text-[#e5c158]" />
                   ) : null}
                 </div>
-                <p className="mt-3 text-xs font-bold text-white">{t.name}</p>
-                <p className="text-[10px] uppercase tracking-wider text-[#f5d77a]/80 mt-0.5">
-                  {unlocked ? (active ? 'Active' : 'Apply') : `${t.requiredTier} VIP`}
+                <p className="mt-4 text-sm font-semibold text-white">{t.name}</p>
+                <p className="text-xs text-white/70 mt-0.5 capitalize">
+                  {unlocked ? (active ? 'Active theme' : 'Tap to apply') : `${t.requiredTier} required`}
                 </p>
               </button>
             );
           })}
         </div>
-      </div>
+      </section>
 
-      {/* Custom App Icons & Player Backgrounds */}
+      {/* In-App Icon & Player Background */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-3xl border border-white/10 bg-[#0e0914]/90 p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Smartphone className="h-4 w-4 text-[#c4b5fd]" />
-            <h3 className="text-sm font-extrabold text-[#fefce8]">Custom App Icons</h3>
+        <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-6 space-y-4">
+          <div>
+            <h3 className="text-base font-bold text-[#f5f3ee]">App Brand Badge</h3>
+            <p className="text-xs text-[#8f8980] mt-0.5">Updates the Vs Music emblem inside the app.</p>
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             {VIP_APP_ICONS.map((icon) => {
@@ -151,32 +143,32 @@ export function VipPersonalizeTab({
                     onSelectAppIcon(icon.id);
                     savePreferences({ customAppIcon: icon.id });
                   }}
-                  className={`rounded-2xl border p-3 flex items-center gap-3 cursor-pointer ${
-                    active ? 'border-[#f5d77a] bg-[#d4af37]/15' : 'border-white/10 bg-black/35'
+                  className={`rounded-2xl border p-3.5 flex items-center gap-3 cursor-pointer transition-colors ${
+                    active ? 'border-[#e5c158] bg-[#e5c158]/10' : 'border-white/[0.08] bg-black/30 hover:bg-white/[0.04]'
                   }`}
                 >
                   <div
-                    className="h-10 w-10 shrink-0 rounded-xl flex items-center justify-center font-black text-sm shadow-lg"
+                    className="h-10 w-10 shrink-0 rounded-xl flex items-center justify-center font-bold text-sm"
                     style={{ background: icon.bg, color: icon.fg }}
                   >
                     {icon.badge}
                   </div>
                   <div className="text-left min-w-0">
-                    <p className="text-xs font-bold text-[#fefce8] truncate">{icon.name}</p>
-                    <p className="text-[10px] text-[#a89a7a] uppercase">
-                      {unlocked ? (active ? 'Selected' : 'Ready') : `${icon.requiredTier} 🔒`}
+                    <p className="text-xs font-semibold text-[#f5f3ee] truncate">{icon.name}</p>
+                    <p className="text-[11px] text-[#8f8980] capitalize">
+                      {unlocked ? (active ? 'Selected' : 'Apply') : `${icon.requiredTier} locked`}
                     </p>
                   </div>
                 </button>
               );
             })}
           </div>
-        </div>
+        </section>
 
-        <div className="rounded-3xl border border-white/10 bg-[#0e0914]/90 p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <ImageIcon className="h-4 w-4 text-[#f5d77a]" />
-            <h3 className="text-sm font-extrabold text-[#fefce8]">Player Backgrounds</h3>
+        <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-6 space-y-4">
+          <div>
+            <h3 className="text-base font-bold text-[#f5f3ee]">Full Player Backdrop</h3>
+            <p className="text-xs text-[#8f8980] mt-0.5">Live background inside the full-screen player.</p>
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             {VIP_PLAYER_BACKGROUNDS.map((bg) => {
@@ -193,81 +185,87 @@ export function VipPersonalizeTab({
                     onSelectPlayerBg(bg.id);
                     savePreferences({ playerBgPreset: bg.id });
                   }}
-                  className={`h-20 rounded-2xl border p-3 flex flex-col justify-end text-left cursor-pointer ${
-                    active ? 'border-[#f5d77a]' : 'border-white/10'
+                  className={`h-22 rounded-2xl border p-3.5 flex flex-col justify-end text-left cursor-pointer transition-all ${
+                    active ? 'border-[#e5c158]' : 'border-white/[0.08]'
                   }`}
                   style={{ background: bg.css }}
                 >
-                  <p className="text-[11px] font-bold text-white drop-shadow">{bg.name}</p>
-                  {!unlocked && <p className="text-[9px] text-[#f5d77a]">{bg.requiredTier.toUpperCase()} 🔒</p>}
+                  <p className="text-xs font-semibold text-white">{bg.name}</p>
+                  <p className="text-[11px] text-white/75 capitalize">
+                    {unlocked ? (active ? 'Active' : 'Apply') : `${bg.requiredTier} locked`}
+                  </p>
                 </button>
               );
             })}
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* Custom Album Art Override + Smart Sleep Timer + Categories */}
+      {/* Custom Cover Art + Sleep Timer + Categories */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="rounded-3xl border border-white/10 bg-[#0e0914]/90 p-5 space-y-3">
-          <h4 className="text-xs font-extrabold text-[#fefce8]">Custom Album Art URL</h4>
+        <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-5 space-y-3">
+          <h4 className="text-sm font-semibold text-[#f5f3ee]">Custom Cover Art</h4>
           <input
             type="url"
             value={customAlbumArt}
             onChange={(e) => onCustomAlbumArtChange(e.target.value)}
-            placeholder="https://... (optional override)"
-            className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2 text-xs text-white outline-none focus:border-[#f5d77a]"
+            placeholder="https://... image URL"
+            className="w-full min-h-[42px] rounded-xl border border-white/[0.12] bg-black/40 px-3.5 text-xs text-white outline-none focus:border-[#e5c158]"
           />
-          {customAlbumArt && (
-            <button
-              type="button"
-              onClick={() => onCustomAlbumArtChange('')}
-              className="text-[11px] text-[#f5d77a] underline cursor-pointer"
-            >
-              Restore default cover art
-            </button>
+          {safeCustomArt && (
+            <div className="flex items-center gap-3 pt-1">
+              <img
+                src={safeCustomArt}
+                alt="Custom cover preview"
+                referrerPolicy="no-referrer"
+                className="h-12 w-12 rounded-xl object-cover bg-white/[0.06]"
+              />
+              <button
+                type="button"
+                onClick={() => onCustomAlbumArtChange('')}
+                className="text-xs font-medium text-[#e5c158] hover:underline cursor-pointer"
+              >
+                Restore default cover
+              </button>
+            </div>
           )}
-        </div>
+        </section>
 
-        <div className="rounded-3xl border border-white/10 bg-[#0e0914]/90 p-5 space-y-3">
-          <div className="flex items-center gap-1.5">
-            <Moon className="h-4 w-4 text-[#c4b5fd]" />
-            <h4 className="text-xs font-extrabold text-[#fefce8]">Smart Sleep Timer</h4>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
+        <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-5 space-y-3">
+          <h4 className="text-sm font-semibold text-[#f5f3ee]">Sleep Timer</h4>
+          <div className="flex flex-wrap gap-2">
             {[0, 15, 30, 45, 60].map((m) => (
               <button
                 key={m}
                 type="button"
                 onClick={() => onSetSleepTimer(m)}
-                className={`rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer ${
-                  sleepMinutes === m ? 'bg-[#d4af37] text-[#090704]' : 'bg-white/10 text-[#e5dcc5]'
+                className={`min-h-[40px] rounded-xl px-3.5 text-xs font-medium cursor-pointer transition-colors tabular-nums ${
+                  sleepMinutes === m
+                    ? 'bg-[#e5c158] text-[#0b0a09]'
+                    : 'border border-white/[0.08] bg-black/30 text-[#d4cfc7] hover:bg-white/[0.06]'
                 }`}
               >
                 {m === 0 ? 'Off' : `${m}m`}
               </button>
             ))}
           </div>
-        </div>
+        </section>
 
-        <div className="rounded-3xl border border-white/10 bg-[#0e0914]/90 p-5 space-y-3">
-          <div className="flex items-center gap-1.5">
-            <Tag className="h-4 w-4 text-[#f5d77a]" />
-            <h4 className="text-xs font-extrabold text-[#fefce8]">Custom Music Categories</h4>
-          </div>
+        <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-5 space-y-3">
+          <h4 className="text-sm font-semibold text-[#f5f3ee]">Saved Categories</h4>
           <div className="flex gap-2">
             <input
               type="text"
               value={catInput}
               onChange={(e) => setCatInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && addCategory()}
-              placeholder="Add category"
-              className="flex-1 rounded-xl border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white outline-none"
+              placeholder="Add tag"
+              className="flex-1 min-h-[40px] rounded-xl border border-white/[0.12] bg-black/40 px-3 text-xs text-white outline-none focus:border-[#e5c158]"
             />
             <button
               type="button"
               onClick={addCategory}
-              className="rounded-xl bg-[#d4af37] px-3 py-1.5 text-xs font-bold text-[#090704] cursor-pointer"
+              className="min-h-[40px] rounded-xl bg-[#e5c158] px-4 text-xs font-semibold text-[#0b0a09] cursor-pointer"
             >
               Add
             </button>
@@ -278,27 +276,22 @@ export function VipPersonalizeTab({
                 key={c}
                 type="button"
                 onClick={() => removeCategory(c)}
-                className="rounded-full border border-white/15 bg-black/35 px-2.5 py-0.5 text-[10px] text-[#e5dcc5] cursor-pointer hover:border-rose-400"
+                className="min-h-[32px] rounded-lg border border-white/[0.1] bg-black/30 px-2.5 text-xs text-[#d4cfc7] cursor-pointer hover:border-rose-400/50"
               >
                 {c} ×
               </button>
             ))}
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* Priority Customer Support */}
-      <div className="rounded-3xl border border-[#f5d77a]/25 bg-[#0e0914]/90 p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Headphones className="h-4 w-4 text-[#f5d77a]" />
-          <div>
-            <h3 className="text-sm font-extrabold text-[#fefce8]">Priority VIP Customer Support</h3>
-            <p className="text-[11px] text-[#a89a7a]">
-              {hasTier('diamond')
-                ? 'Diamond VIP Priority Desk active'
-                : 'Send feedback or request help directly inside Vs Music'}
-            </p>
-          </div>
+      {/* Priority Support */}
+      <section className="rounded-3xl border border-white/[0.08] bg-[#121016] p-6 space-y-4">
+        <div>
+          <h3 className="text-base font-bold text-[#f5f3ee]">Priority Support</h3>
+          <p className="text-xs text-[#8f8980] mt-0.5">
+            {hasTier('diamond') ? 'Diamond priority queue active.' : 'Send feedback or report an issue.'}
+          </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -307,45 +300,41 @@ export function VipPersonalizeTab({
             value={subject}
             onChange={(e) => setSubject(e.target.value)}
             placeholder="Subject"
-            className="rounded-xl border border-white/15 bg-black/45 px-3.5 py-2.5 text-xs text-white outline-none focus:border-[#f5d77a]"
+            className="min-h-[44px] rounded-xl border border-white/[0.12] bg-black/40 px-4 text-xs text-white outline-none focus:border-[#e5c158]"
           />
           <input
             type="text"
             value={ticketMsg}
             onChange={(e) => setTicketMsg(e.target.value)}
-            placeholder="Describe your request or issue…"
-            className="rounded-xl border border-white/15 bg-black/45 px-3.5 py-2.5 text-xs text-white outline-none focus:border-[#f5d77a]"
+            placeholder="Describe your request…"
+            className="min-h-[44px] rounded-xl border border-white/[0.12] bg-black/40 px-4 text-xs text-white outline-none focus:border-[#e5c158]"
           />
         </div>
         <button
           type="button"
           onClick={handleSubmitTicket}
-          className="inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-extrabold text-[#090704] cursor-pointer"
-          style={{ background: 'linear-gradient(135deg, #d4af37, #f5d77a)' }}
+          className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#e5c158] px-5 text-xs font-semibold text-[#0b0a09] hover:bg-[#f0d06e] cursor-pointer"
         >
-          <Send className="h-3.5 w-3.5" /> Submit Ticket
+          <Send className="h-3.5 w-3.5" /> Submit Request
         </button>
         {ticketStatus && <p className="text-xs text-emerald-300">{ticketStatus}</p>}
 
         {supportTickets.length > 0 && (
-          <div className="space-y-2 pt-2">
+          <div className="divide-y divide-white/[0.06] pt-2">
             {supportTickets.map((t) => (
-              <div
-                key={t.id}
-                className="rounded-2xl border border-white/10 bg-black/35 px-4 py-2.5 flex items-center justify-between gap-2 text-xs"
-              >
+              <div key={t.id} className="py-3 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0">
-                  <p className="font-bold text-[#fefce8] truncate">{t.subject}</p>
-                  <p className="text-[11px] text-[#9c8ea8] truncate">{t.message}</p>
+                  <p className="font-medium text-[#f5f3ee] truncate">{t.subject}</p>
+                  <p className="text-[#8f8980] truncate">{t.message}</p>
                 </div>
-                <span className="shrink-0 rounded-full bg-[#d4af37]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase text-[#f5d77a]">
+                <span className="shrink-0 text-[11px] font-medium text-[#e5c158] capitalize">
                   {t.status}
                 </span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

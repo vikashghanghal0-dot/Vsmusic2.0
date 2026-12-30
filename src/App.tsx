@@ -63,7 +63,7 @@ import {
   SUGGEST_SEEDS,
   THEMES,
 } from './constants';
-import { EXCLUSIVE_VIP_THEMES } from './constants/vip';
+import { EXCLUSIVE_VIP_THEMES, VIP_APP_ICONS, VIP_PLAYER_BACKGROUNDS } from './constants/vip';
 import { VipDashboard } from './components/vip/VipDashboard';
 import { useVip } from './context/VipContext';
 import { audioEngine } from './services/audioEngine';
@@ -129,12 +129,37 @@ export default function App() {
   );
   const { verifiedTier, hasTier } = useVip();
   const [vipOpen, setVipOpen] = useState(false);
-  const [karaokeMode, setKaraokeMode] = useState(false);
-  const [crossfadeSec, setCrossfadeSec] = useState(0);
-  const [gapless, setGapless] = useState(true);
-  const [playerBgPreset, setPlayerBgPreset] = useState('default');
-  const [customAppIcon, setCustomAppIcon] = useState('classic');
-  const [customAlbumArt, setCustomAlbumArt] = useState('');
+  const [karaokeMode, setKaraokeMode] = useState<boolean>(() => readStorage('vs_vip_karaoke', false));
+  const [crossfadeSec, setCrossfadeSec] = useState<number>(() => readStorage('vs_vip_crossfade', 0));
+  const [gapless, setGapless] = useState<boolean>(() => readStorage('vs_vip_gapless', true));
+  const [playerBgPreset, setPlayerBgPreset] = useState<string>(() => readStorage('vs_vip_player_bg', 'default'));
+  const [customAppIcon, setCustomAppIcon] = useState<string>(() => readStorage('vs_vip_app_icon', 'classic'));
+  const [customAlbumArt, setCustomAlbumArt] = useState<string>(() => readStorage('vs_vip_custom_art', ''));
+
+  useEffect(() => {
+    try { localStorage.setItem('vs_vip_karaoke', JSON.stringify(karaokeMode)); } catch { /* ignore */ }
+  }, [karaokeMode]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_vip_crossfade', JSON.stringify(crossfadeSec)); } catch { /* ignore */ }
+  }, [crossfadeSec]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_vip_gapless', JSON.stringify(gapless)); } catch { /* ignore */ }
+  }, [gapless]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_vip_player_bg', JSON.stringify(playerBgPreset)); } catch { /* ignore */ }
+  }, [playerBgPreset]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_vip_app_icon', JSON.stringify(customAppIcon)); } catch { /* ignore */ }
+  }, [customAppIcon]);
+  useEffect(() => {
+    try { localStorage.setItem('vs_vip_custom_art', JSON.stringify(customAlbumArt)); } catch { /* ignore */ }
+  }, [customAlbumArt]);
+
+  const activeVipBadge = useMemo(() => {
+    const match = VIP_APP_ICONS.find((i) => i.id === customAppIcon);
+    if (!match || match.id === 'classic') return null;
+    return hasTier(match.requiredTier) ? match : null;
+  }, [customAppIcon, hasTier]);
 
   const theme: ThemeConfig = useMemo(() => {
     const vipMatch = EXCLUSIVE_VIP_THEMES.find((t) => t.id === themeId);
@@ -262,10 +287,16 @@ export default function App() {
 
   // Playback State
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
   const activeBlobUrlRef = useRef<string | null>(null);
   const desiredPlayingRef = useRef(false);
   const isSeekingRef = useRef(false);
   const seekRetryCountRef = useRef(0);
+  const stallRecoveryCountRef = useRef(0);
+  const corsFallbackTriedRef = useRef(false);
+  const lastProgressTimeRef = useRef(0);
+  const lastProgressWallRef = useRef(0);
+  const crossfadeTriggeredForTrackRef = useRef<string | null>(null);
   const pendingSeekTargetRef = useRef<number | null>(null);
   const lastUserSeekWallRef = useRef(0);
   const seekWatchdogTimersRef = useRef<number[]>([]);
@@ -453,16 +484,42 @@ export default function App() {
       }
       isSeekingRef.current = false;
       seekRetryCountRef.current = 0;
+      stallRecoveryCountRef.current = 0;
+      corsFallbackTriedRef.current = false;
+      lastProgressTimeRef.current = 0;
+      lastProgressWallRef.current = Date.now();
+      crossfadeTriggeredForTrackRef.current = null;
       pendingSeekTargetRef.current = null;
       desiredPlayingRef.current = true;
 
       try {
         await audio.play();
         setIsPlaying(true);
-      } catch {
-        setIsPlaying(false);
-        desiredPlayingRef.current = false;
-        notify('Tap play to start audio.');
+      } catch (playErr) {
+        const errName = playErr instanceof Error ? playErr.name : '';
+        if (errName === 'AbortError') {
+          // Superseded by a quick track change — keep desiredPlayingRef true
+        } else if (errName === 'NotAllowedError') {
+          setIsPlaying(false);
+          desiredPlayingRef.current = false;
+          notify('Tap play to start audio.');
+        } else if (!offlineBlob && !corsFallbackTriedRef.current) {
+          // Retry immediately without CORS in case the CDN dropped CORS headers
+          corsFallbackTriedRef.current = true;
+          audio.removeAttribute('crossorigin');
+          audioEngine.markCorsRestricted(true);
+          audio.src = src;
+          audio.load();
+          audio.play().then(() => setIsPlaying(true)).catch(() => {
+            setIsPlaying(false);
+            desiredPlayingRef.current = false;
+            notify('Tap play to start audio.');
+          });
+        } else {
+          setIsPlaying(false);
+          desiredPlayingRef.current = false;
+          notify('Tap play to start audio.');
+        }
       } finally {
         setIsAudioLoading(false);
       }
@@ -701,22 +758,119 @@ export default function App() {
   // Wire audio element events ONCE (never tear down listeners on currentTime ticks!)
   const handleNextRef = useRef(handleNext);
   const notifyRef = useRef(notify);
+  const crossfadeSecRef = useRef(crossfadeSec);
+  const volumeRef = useRef(volume);
+  const isMutedRef = useRef(isMuted);
   useEffect(() => {
     handleNextRef.current = handleNext;
   }, [handleNext]);
   useEffect(() => {
     notifyRef.current = notify;
   }, [notify]);
+  useEffect(() => {
+    crossfadeSecRef.current = crossfadeSec;
+  }, [crossfadeSec]);
+  useEffect(() => {
+    volumeRef.current = volume;
+    isMutedRef.current = isMuted;
+  }, [volume, isMuted]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
+    const recoverStalledStream = (reason: string) => {
+      if (!desiredPlayingRef.current || audio.ended) return;
+      const track = currentTrackRef.current;
+      if (!track) return;
+      audioEngine.resumeIfSuspended();
+
+      const attempt = stallRecoveryCountRef.current;
+      if (attempt >= 3) {
+        if (!track.isOffline && queueLenRef.current > 1) {
+          stallRecoveryCountRef.current = 0;
+          notifyRef.current('Network weak — switching to next track.');
+          handleNextRef.current();
+        }
+        return;
+      }
+      stallRecoveryCountRef.current = attempt + 1;
+
+      if (attempt === 0) {
+        // First try: gentle resume kick (works for WebView transient stalls)
+        audio.play().catch(() => {});
+        return;
+      }
+
+      if (track.isOffline) {
+        audio.play().catch(() => {});
+        return;
+      }
+
+      // Reload current stream (downgrading bitrate on retry 2/3) at the EXACT same position
+      const resumeAt = Math.max(0, pendingSeekTargetRef.current ?? currentTimeRef.current ?? audio.currentTime ?? 0);
+      let retrySrc = audio.src;
+      if (track.streamUrls) {
+        const fb = attempt === 1 ? track.streamUrls['160'] || track.streamUrls['96'] : track.streamUrls['96'] || track.streamUrls['160'];
+        if (fb && fb !== audio.src) {
+          retrySrc = fb;
+        }
+      }
+      if (!retrySrc) return;
+      if (attempt === 2 && !corsFallbackTriedRef.current) {
+        corsFallbackTriedRef.current = true;
+        audio.removeAttribute('crossorigin');
+        audioEngine.markCorsRestricted(true);
+      }
+      console.warn(`[VsMusic] Recovering stalled playback (${reason}, attempt ${attempt + 1})`);
+      lastProgressWallRef.current = Date.now();
+      setIsAudioLoading(true);
+      audio.src = retrySrc;
+      audio.load();
+      const onMeta = () => {
+        if (resumeAt > 0.5 && Number.isFinite(audio.duration) && resumeAt < audio.duration - 1) {
+          try {
+            audio.currentTime = resumeAt;
+          } catch {
+            // ignore
+          }
+        }
+        if (desiredPlayingRef.current) {
+          resumeIfDesired(audio);
+        }
+      };
+      audio.addEventListener('loadedmetadata', onMeta, { once: true });
+    };
+
     let lastTick = 0;
     const onTime = () => {
       if (isSeekingRef.current) return;
       const t = audio.currentTime;
+      if (Math.abs(t - lastProgressTimeRef.current) > 0.15) {
+        lastProgressTimeRef.current = t;
+        lastProgressWallRef.current = Date.now();
+        stallRecoveryCountRef.current = 0;
+      }
       currentTimeRef.current = t;
+
+      // Smooth VIP crossfade fade-out + early track advance when enabled
+      const cf = crossfadeSecRef.current;
+      const track = currentTrackRef.current;
+      if (cf > 0 && track && Number.isFinite(audio.duration) && audio.duration > cf + 4) {
+        const remaining = audio.duration - t;
+        if (remaining <= cf && remaining > 0) {
+          const targetVol = isMutedRef.current ? 0 : volumeRef.current;
+          const factor = Math.max(0.08, Math.min(1, remaining / cf));
+          audio.volume = targetVol * factor;
+          if (remaining <= 0.45 && crossfadeTriggeredForTrackRef.current !== track.id) {
+            crossfadeTriggeredForTrackRef.current = track.id;
+            audio.volume = targetVol;
+            handleNextRef.current();
+            return;
+          }
+        }
+      }
+
       const loop = abLoopRef.current;
       if (loop.a !== null && loop.b !== null && t >= loop.b) {
         audio.currentTime = loop.a;
@@ -738,6 +892,16 @@ export default function App() {
     const onWaiting = () => {
       if (!audio.paused || isSeekingRef.current) setIsAudioLoading(true);
     };
+    const onStalled = () => {
+      if (desiredPlayingRef.current && !audio.ended) {
+        setIsAudioLoading(true);
+        window.setTimeout(() => {
+          if (desiredPlayingRef.current && !audio.ended && Date.now() - lastProgressWallRef.current > 3500) {
+            recoverStalledStream('stalled');
+          }
+        }, 3800);
+      }
+    };
     const onCanPlay = () => {
       setIsAudioLoading(false);
       if (desiredPlayingRef.current && audio.paused && !audio.ended) {
@@ -748,6 +912,8 @@ export default function App() {
       clearSeekTimers();
       isSeekingRef.current = false;
       seekRetryCountRef.current = 0;
+      stallRecoveryCountRef.current = 0;
+      lastProgressWallRef.current = Date.now();
       pendingSeekTargetRef.current = null;
       setIsAudioLoading(false);
       setIsPlaying(true);
@@ -757,6 +923,8 @@ export default function App() {
       isSeekingRef.current = false;
       setIsAudioLoading(false);
       currentTimeRef.current = audio.currentTime;
+      lastProgressTimeRef.current = audio.currentTime;
+      lastProgressWallRef.current = Date.now();
       setCurrentTime(audio.currentTime);
       if (desiredPlayingRef.current && !audio.ended) {
         resumeIfDesired(audio);
@@ -767,16 +935,20 @@ export default function App() {
     };
     const onEnded = () => {
       clearSeekTimers();
+      audio.volume = isMutedRef.current ? 0 : volumeRef.current;
       handleNextRef.current();
     };
     const onPlay = () => {
+      lastProgressWallRef.current = Date.now();
       setIsPlaying(true);
     };
     const onPause = () => {
-      const recentlySought = Date.now() - lastUserSeekWallRef.current < 800;
-      if (isSeekingRef.current || (recentlySought && desiredPlayingRef.current && !audio.ended)) {
-        // Ignore internal browser range-seek pause & kick resume automatically
-        window.setTimeout(() => resumeIfDesired(audio), 120);
+      const recentlySought = Date.now() - lastUserSeekWallRef.current < 900;
+      const bufferingPause = desiredPlayingRef.current && !audio.ended && audio.readyState < 3;
+      if (isSeekingRef.current || (recentlySought && desiredPlayingRef.current && !audio.ended) || bufferingPause) {
+        // Ignore internal browser range-seek / mid-buffer pauses & auto-resume
+        setIsAudioLoading(true);
+        window.setTimeout(() => resumeIfDesired(audio), bufferingPause ? 450 : 120);
         return;
       }
       setIsPlaying(false);
@@ -785,13 +957,17 @@ export default function App() {
       setIsAudioLoading(false);
       const track = currentTrackRef.current;
       if (!track || !audio.error) return;
-      if (!track.isOffline && seekRetryCountRef.current < 2 && audio.src) {
+      if (!track.isOffline && seekRetryCountRef.current < 3 && audio.src) {
         const attempt = seekRetryCountRef.current;
         seekRetryCountRef.current += 1;
         const resumeAt = Math.max(0, pendingSeekTargetRef.current ?? currentTimeRef.current ?? audio.currentTime ?? 0);
         let retrySrc = audio.src;
-        if (attempt === 1 && track.streamUrls) {
-          const fallback = track.streamUrls['160'] || track.streamUrls['96'];
+        if (attempt === 0 && !corsFallbackTriedRef.current && audio.crossOrigin) {
+          corsFallbackTriedRef.current = true;
+          audio.removeAttribute('crossorigin');
+          audioEngine.markCorsRestricted(true);
+        } else if (track.streamUrls) {
+          const fallback = attempt <= 1 ? track.streamUrls['160'] || track.streamUrls['96'] : track.streamUrls['96'] || track.streamUrls['160'];
           if (fallback && fallback !== audio.src) {
             retrySrc = fallback;
           }
@@ -821,9 +997,39 @@ export default function App() {
       }
     };
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && desiredPlayingRef.current && !audio.ended) {
+        audioEngine.resumeIfSuspended();
+        if (audio.paused) {
+          audio.play().catch(() => {});
+        }
+      }
+    };
+    const onOnline = () => {
+      if (desiredPlayingRef.current && !audio.ended) {
+        stallRecoveryCountRef.current = 0;
+        if (audio.paused || Date.now() - lastProgressWallRef.current > 3000) {
+          recoverStalledStream('online');
+        }
+      }
+    };
+
+    // Lightweight 2s playback watchdog: rescues songs that freeze mid-track on flaky mobile networks
+    const watchdogId = window.setInterval(() => {
+      if (!desiredPlayingRef.current || audio.ended || !currentTrackRef.current) return;
+      audioEngine.resumeIfSuspended();
+      const stuckMs = Date.now() - lastProgressWallRef.current;
+      if (audio.paused && audio.readyState < 3 && stuckMs > 2500) {
+        recoverStalledStream('watchdog-paused-buffer');
+      } else if (!audio.paused && !isSeekingRef.current && stuckMs > 5500) {
+        recoverStalledStream('watchdog-frozen-time');
+      }
+    }, 2000);
+
     audio.addEventListener('timeupdate', onTime);
     audio.addEventListener('loadedmetadata', onLoaded);
     audio.addEventListener('waiting', onWaiting);
+    audio.addEventListener('stalled', onStalled);
     audio.addEventListener('canplay', onCanPlay);
     audio.addEventListener('canplaythrough', onCanPlay);
     audio.addEventListener('loadeddata', onCanPlay);
@@ -833,12 +1039,16 @@ export default function App() {
     audio.addEventListener('play', onPlay);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('error', onError);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
 
     return () => {
+      window.clearInterval(watchdogId);
       clearSeekTimers();
       audio.removeEventListener('timeupdate', onTime);
       audio.removeEventListener('loadedmetadata', onLoaded);
       audio.removeEventListener('waiting', onWaiting);
+      audio.removeEventListener('stalled', onStalled);
       audio.removeEventListener('canplay', onCanPlay);
       audio.removeEventListener('canplaythrough', onCanPlay);
       audio.removeEventListener('loadeddata', onCanPlay);
@@ -848,6 +1058,8 @@ export default function App() {
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('error', onError);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
     };
   }, [clearSeekTimers, resumeIfDesired]);
 
@@ -900,6 +1112,20 @@ export default function App() {
     }
     audioEngine.setSlowedReverb(slowedMode);
   }, [playbackRate, slowedMode]);
+
+  // VIP Gapless Pre-buffer: silently preloads the next track in queue so transitions are instant
+  useEffect(() => {
+    if (!gapless || queue.length < 2 || currentIndex < 0) return;
+    const nextIdx = (currentIndex + 1) % queue.length;
+    const nextTrack = queue[nextIdx];
+    if (!nextTrack || nextTrack.isOffline) return;
+    const nextUrl = nextTrack.streamUrls?.[quality] || nextTrack.streamUrl;
+    if (!nextUrl || !preloadAudioRef.current) return;
+    if (preloadAudioRef.current.src !== nextUrl) {
+      preloadAudioRef.current.src = nextUrl;
+      preloadAudioRef.current.load();
+    }
+  }, [gapless, queue, currentIndex, quality]);
 
   // Sleep timer tick
   useEffect(() => {
@@ -1177,6 +1403,8 @@ export default function App() {
         playsInline
         className="hidden"
       />
+      {/* Silent next-track preloader for VIP Gapless playback */}
+      <audio ref={preloadAudioRef} preload="auto" muted className="hidden" />
 
       {/* Desktop Left Sidebar Rail */}
       <aside
@@ -1195,11 +1423,20 @@ export default function App() {
           }}
           className="flex items-center gap-2.5 px-2 py-2 text-left focus:outline-none"
         >
-          <img
-            src={ASSETS.appIcon}
-            alt="Vs Music icon"
-            className="w-10 h-10 rounded-xl object-cover shrink-0 shadow-md"
-          />
+          {activeVipBadge ? (
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 shadow-md"
+              style={{ background: activeVipBadge.bg, color: activeVipBadge.fg }}
+            >
+              {activeVipBadge.badge}
+            </div>
+          ) : (
+            <img
+              src={ASSETS.appIcon}
+              alt="Vs Music icon"
+              className="w-10 h-10 rounded-xl object-cover shrink-0 shadow-md"
+            />
+          )}
           <div className="min-w-0 leading-tight">
             <span className="block text-lg font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--vs-text)' }}>
               Vs Music
@@ -1417,11 +1654,20 @@ export default function App() {
             }}
             className="md:hidden flex items-center gap-2 shrink-0"
           >
-            <img
-              src={ASSETS.appIcon}
-              alt="Vs Music icon"
-              className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm"
-            />
+            {activeVipBadge ? (
+              <div
+                className="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 shadow-sm"
+                style={{ background: activeVipBadge.bg, color: activeVipBadge.fg }}
+              >
+                {activeVipBadge.badge}
+              </div>
+            ) : (
+              <img
+                src={ASSETS.appIcon}
+                alt="Vs Music icon"
+                className="w-9 h-9 rounded-xl object-cover shrink-0 shadow-sm"
+              />
+            )}
             <div className="text-left leading-tight">
               <span className="block font-bold text-base tracking-tight whitespace-nowrap" style={{ color: 'var(--vs-text)' }}>
                 Vs Music
@@ -2606,6 +2852,13 @@ export default function App() {
           setSearchInput(artist);
           runSearch(artist, `${artist} Radio`);
         }}
+        playerBgCss={
+          playerBgPreset !== 'default'
+            ? VIP_PLAYER_BACKGROUNDS.find((b) => b.id === playerBgPreset && hasTier(b.requiredTier))?.css
+            : undefined
+        }
+        customAlbumArt={customAlbumArt}
+        karaokeMode={karaokeMode}
       />
 
       {/* Studio Modals */}
@@ -2755,6 +3008,12 @@ export default function App() {
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         stats={stats}
+        audioQuality={quality}
+        onAudioQualityChange={(q) => {
+          setQuality(q);
+          notify(`Stream quality set to ${q} kbps`);
+        }}
+        apiSources={apiSources}
         spatialMode={spatialMode}
         onSpatialChange={(m) => {
           setSpatialMode(m);
@@ -2794,6 +3053,13 @@ export default function App() {
           setActiveTab('music');
           setSearchInput(q);
           runSearch(q, q);
+        }}
+        onPlayTrack={(track, queueList) => {
+          const list = queueList && queueList.length ? queueList : [track];
+          const idx = Math.max(0, list.findIndex((t) => t.id === track.id));
+          setQueue(list);
+          setCurrentIndex(idx);
+          playTrackNow(track);
         }}
         onApplyDjFx={(fx, cf) => {
           if (audioRef.current) audioEngine.attachElement(audioRef.current);

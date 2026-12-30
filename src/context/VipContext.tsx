@@ -32,6 +32,7 @@ import {
   testFirestoreConnection,
 } from '../lib/firebase';
 import { hasRequiredTier } from '../constants/vip';
+import { audioEngine } from '../services/audioEngine';
 import type {
   PaidCycle,
   PaidVipTier,
@@ -57,10 +58,15 @@ interface VipContextValue {
   supportTickets: SupportTicketDoc[];
   error: string | null;
   clearError: () => void;
+  isApkMode: boolean;
   hasTier: (minTier: VipTier) => boolean;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
-  activatePlan: (tier: PaidVipTier, cycle: PaidCycle, autoRenew?: boolean) => Promise<boolean>;
+  activatePlan: (
+    tier: PaidVipTier,
+    cycle: PaidCycle,
+    autoRenew?: boolean,
+  ) => Promise<{ ok: boolean; error?: string }>;
   toggleAutoRenew: (next: boolean) => Promise<boolean>;
   restorePurchases: () => Promise<{ ok: boolean; message: string }>;
   savePreferences: (patch: Partial<VipUserProfile>) => Promise<void>;
@@ -73,6 +79,8 @@ interface VipContextValue {
     tracks: VipPlaylistTrack[];
   }) => Promise<VipPlaylistDoc | null>;
   deleteVipPlaylist: (playlistId: string) => Promise<void>;
+  addTrackToVipPlaylist: (playlistId: string, track: VipPlaylistTrack) => Promise<boolean>;
+  removeTrackFromVipPlaylist: (playlistId: string, trackId: string) => Promise<boolean>;
   submitSupportTicket: (subject: string, message: string) => Promise<boolean>;
   callAiApi: <T>(endpoint: string, body: Record<string, unknown>) => Promise<T>;
   refreshUserData: () => Promise<void>;
@@ -92,7 +100,63 @@ const FREE_ENTITLEMENT = (uid: string): VipEntitlement => ({
   iat: Date.now(),
 });
 
+const APK_VIP_STORAGE_KEY = 'vs_apk_vip_state_v1';
+
+const APK_CYCLE_MS: Record<PaidCycle, number> = {
+  monthly: 30 * 24 * 60 * 60 * 1000,
+  quarterly: 90 * 24 * 60 * 60 * 1000,
+  yearly: 365 * 24 * 60 * 60 * 1000,
+};
+
+const APK_PRICE_INR: Record<PaidVipTier, Record<PaidCycle, number>> = {
+  silver: { monthly: 99, quarterly: 249, yearly: 799 },
+  gold: { monthly: 199, quarterly: 499, yearly: 1499 },
+  diamond: { monthly: 399, quarterly: 999, yearly: 2999 },
+};
+
+function detectNativeApk(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
+async function safeReadJson<T>(res: Response): Promise<T | null> {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) return null;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+interface ApkVipStore {
+  entitlement: VipEntitlement;
+  payments: PaymentRecordDoc[];
+  vipPlaylists: VipPlaylistDoc[];
+  supportTickets: SupportTicketDoc[];
+  profile: Partial<VipUserProfile>;
+}
+
+function readApkStore(): ApkVipStore | null {
+  try {
+    const raw = localStorage.getItem(APK_VIP_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as ApkVipStore) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeApkStore(store: ApkVipStore): void {
+  try {
+    localStorage.setItem(APK_VIP_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export function VipProvider({ children }: { children: ReactNode }) {
+  const isApkMode = useMemo(() => detectNativeApk(), []);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -119,13 +183,37 @@ export function VipProvider({ children }: { children: ReactNode }) {
     [verifiedTier],
   );
 
+  // Auto-apply saved VIP EQ profile once verified tier unlocks Silver+
+  useEffect(() => {
+    if (!hasRequiredTier(verifiedTier, 'silver')) return;
+    if (Array.isArray(profile?.eqGains20) && profile.eqGains20.length === 20) {
+      audioEngine.setProEQGains20(profile.eqGains20);
+    }
+  }, [verifiedTier, profile?.eqGains20]);
+
   // One-time Firestore reachability check
   useEffect(() => {
     testFirestoreConnection().catch(() => {});
   }, []);
 
+  // Load saved local VIP test state immediately inside Android APK
+  useEffect(() => {
+    if (!isApkMode) return;
+    const saved = readApkStore();
+    if (saved) {
+      setEntitlement(saved.entitlement);
+      setPayments(saved.payments || []);
+      setVipPlaylists(saved.vipPlaylists || []);
+      setSupportTickets(saved.supportTickets || []);
+      if (saved.profile) {
+        setProfile(saved.profile as VipUserProfile);
+      }
+    }
+    setAuthReady(true);
+  }, [isApkMode]);
+
   const verifyTokenOnServer = useCallback(async (uid: string, token: string): Promise<VipEntitlement> => {
-    if (!token) return FREE_ENTITLEMENT(uid);
+    if (!token || isApkMode) return FREE_ENTITLEMENT(uid);
     const idToken = await getFreshIdToken();
     if (!idToken) return FREE_ENTITLEMENT(uid);
     try {
@@ -139,13 +227,13 @@ export function VipProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ signedToken: token }),
       });
       if (!res.ok) return FREE_ENTITLEMENT(uid);
-      const data = (await res.json()) as { valid: boolean; entitlement: VipEntitlement };
-      if (!data.valid) return FREE_ENTITLEMENT(uid);
+      const data = await safeReadJson<{ valid: boolean; entitlement: VipEntitlement }>(res);
+      if (!data || !data.valid) return FREE_ENTITLEMENT(uid);
       return data.entitlement;
     } catch {
       return FREE_ENTITLEMENT(uid);
     }
-  }, []);
+  }, [isApkMode]);
 
   const loadUserCloudState = useCallback(
     async (firebaseUser: User) => {
@@ -236,6 +324,7 @@ export function VipProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    if (isApkMode) return;
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       setAuthReady(true);
@@ -251,7 +340,7 @@ export function VipProvider({ children }: { children: ReactNode }) {
       }
     });
     return () => unsub();
-  }, [loadUserCloudState]);
+  }, [isApkMode, loadUserCloudState]);
 
   const loginWithGoogle = useCallback(async () => {
     setError(null);
@@ -269,16 +358,72 @@ export function VipProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const activatePlan = useCallback(
-    async (tier: PaidVipTier, cycle: PaidCycle, autoRenew = true): Promise<boolean> => {
+    async (
+      tier: PaidVipTier,
+      cycle: PaidCycle,
+      autoRenew = true,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      // On standalone Android APK (no Node backend & Google Sign-In restricted in WebView),
+      // unlock device-side VIP features cleanly in local APK Test Mode.
+      if (isApkMode) {
+        const now = Date.now();
+        const txRef = `VSM-APK-${now.toString(36).toUpperCase()}`;
+        const localEnt: VipEntitlement = {
+          uid: 'apk-device',
+          tier,
+          cycle,
+          status: 'active',
+          expiresAt: now + APK_CYCLE_MS[cycle],
+          autoRenew,
+          txRef,
+          iat: now,
+        };
+        const payRow: PaymentRecordDoc = {
+          id: txRef,
+          ownerId: 'apk-device',
+          planTier: tier,
+          cycle,
+          amountINR: APK_PRICE_INR[tier][cycle],
+          currency: 'INR',
+          status: 'completed',
+          txRef,
+          expiresAt: localEnt.expiresAt,
+          note: 'APK Local Test Mode (no real money charged)',
+          createdAt: { seconds: Math.floor(now / 1000) },
+        };
+        const nextPayments = [payRow, ...payments].slice(0, 30);
+        const nextProfile: Partial<VipUserProfile> = {
+          ...(profile || {}),
+          uid: 'apk-device',
+          tier,
+          planCycle: cycle,
+          status: 'active',
+          expiresAt: localEnt.expiresAt,
+          autoRenew,
+        };
+        setEntitlement(localEnt);
+        setPayments(nextPayments);
+        setProfile(nextProfile as VipUserProfile);
+        writeApkStore({
+          entitlement: localEnt,
+          payments: nextPayments,
+          vipPlaylists,
+          supportTickets,
+          profile: nextProfile,
+        });
+        return { ok: true };
+      }
+
       if (!user) {
-        setError('Please sign in with Google first to activate VIP.');
-        return false;
+        const msg = 'Please sign in with Google first to activate VIP.';
+        setError(msg);
+        return { ok: false, error: msg };
       }
       setLoading(true);
       setError(null);
       try {
         const idToken = await getFreshIdToken();
-        if (!idToken) throw new Error('Could not verify your login session.');
+        if (!idToken) throw new Error('Could not verify your login session. Please sign in again.');
 
         const res = await fetch('/api/vip/activate', {
           method: 'POST',
@@ -289,15 +434,15 @@ export function VipProvider({ children }: { children: ReactNode }) {
           body: JSON.stringify({ tier, cycle, autoRenew, currentToken: signedToken }),
         });
 
-        const data = (await res.json()) as {
+        const data = await safeReadJson<{
           error?: string;
           entitlement?: VipEntitlement;
           signedToken?: string;
           paymentRecord?: Omit<PaymentRecordDoc, 'id' | 'createdAt'>;
-        };
+        }>(res);
 
-        if (!res.ok || !data.entitlement || !data.signedToken || !data.paymentRecord) {
-          throw new Error(data.error || 'Plan activation failed on server.');
+        if (!res.ok || !data || !data.entitlement || !data.signedToken || !data.paymentRecord) {
+          throw new Error(data?.error || 'VIP server unavailable right now. Please try again.');
         }
 
         // Set server-verified entitlement immediately once server signs the token
@@ -353,19 +498,36 @@ export function VipProvider({ children }: { children: ReactNode }) {
             ...prev,
           ]);
         }
-        return true;
+        return { ok: true };
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Subscription activation failed.');
-        return false;
+        const msg = err instanceof Error ? err.message : 'Subscription activation failed.';
+        setError(msg);
+        return { ok: false, error: msg };
       } finally {
         setLoading(false);
       }
     },
-    [user, signedToken],
+    [isApkMode, user, signedToken, payments, profile, vipPlaylists, supportTickets],
   );
 
   const toggleAutoRenew = useCallback(
     async (next: boolean): Promise<boolean> => {
+      if (isApkMode && entitlement) {
+        const updated: VipEntitlement = {
+          ...entitlement,
+          autoRenew: next,
+          status: next ? 'active' : 'cancelled',
+        };
+        setEntitlement(updated);
+        writeApkStore({
+          entitlement: updated,
+          payments,
+          vipPlaylists,
+          supportTickets,
+          profile: profile || {},
+        });
+        return true;
+      }
       if (!user || !signedToken) return false;
       setError(null);
       try {
@@ -380,13 +542,13 @@ export function VipProvider({ children }: { children: ReactNode }) {
           },
           body: JSON.stringify({ autoRenew: next }),
         });
-        const data = (await res.json()) as {
+        const data = await safeReadJson<{
           error?: string;
           entitlement?: VipEntitlement;
           signedToken?: string;
-        };
-        if (!res.ok || !data.entitlement || !data.signedToken) {
-          throw new Error(data.error || 'Could not update auto-renewal.');
+        }>(res);
+        if (!res.ok || !data?.entitlement || !data?.signedToken) {
+          throw new Error(data?.error || 'Could not update auto-renewal.');
         }
 
         await updateDoc(doc(db, 'users', user.uid), {
@@ -407,10 +569,19 @@ export function VipProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [user, signedToken],
+    [isApkMode, entitlement, payments, vipPlaylists, supportTickets, profile, user, signedToken],
   );
 
   const restorePurchases = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    if (isApkMode) {
+      const saved = readApkStore();
+      if (!saved || saved.entitlement.tier === 'free' || saved.entitlement.expiresAt <= Date.now()) {
+        return { ok: false, message: 'No active APK VIP plan found on this device.' };
+      }
+      setEntitlement(saved.entitlement);
+      setPayments(saved.payments || []);
+      return { ok: true, message: `Restored ${saved.entitlement.tier.toUpperCase()} VIP on this device!` };
+    }
     if (!user) return { ok: false, message: 'Sign in with Google first to restore purchases.' };
     try {
       const snap = await getDoc(doc(db, 'users', user.uid));
@@ -430,14 +601,14 @@ export function VipProvider({ children }: { children: ReactNode }) {
         },
         body: JSON.stringify({ signedToken: token }),
       });
-      const data = (await res.json()) as {
+      const data = await safeReadJson<{
         restored: boolean;
         message?: string;
         entitlement?: VipEntitlement;
         signedToken?: string;
-      };
-      if (!data.restored || !data.entitlement || !data.signedToken) {
-        return { ok: false, message: data.message || 'No valid purchase could be restored.' };
+      }>(res);
+      if (!data?.restored || !data?.entitlement || !data?.signedToken) {
+        return { ok: false, message: data?.message || 'No valid purchase could be restored.' };
       }
       setEntitlement(data.entitlement);
       setSignedToken(data.signedToken);
@@ -445,10 +616,24 @@ export function VipProvider({ children }: { children: ReactNode }) {
     } catch {
       return { ok: false, message: 'Unable to contact verification server right now.' };
     }
-  }, [user, signedToken]);
+  }, [isApkMode, user, signedToken]);
 
   const savePreferences = useCallback(
     async (patch: Partial<VipUserProfile>) => {
+      if (isApkMode) {
+        const nextProfile = { ...(profile || {}), ...patch };
+        setProfile(nextProfile as VipUserProfile);
+        if (entitlement) {
+          writeApkStore({
+            entitlement,
+            payments,
+            vipPlaylists,
+            supportTickets,
+            profile: nextProfile,
+          });
+        }
+        return;
+      }
       if (!user) return;
       const allowedKeys: Array<keyof VipUserProfile> = [
         'displayName',
@@ -484,7 +669,7 @@ export function VipProvider({ children }: { children: ReactNode }) {
         setError(err instanceof Error ? err.message : 'Failed to sync preferences.');
       }
     },
-    [user],
+    [isApkMode, user, profile, entitlement, payments, vipPlaylists, supportTickets],
   );
 
   const createVipPlaylist = useCallback(
@@ -496,6 +681,30 @@ export function VipProvider({ children }: { children: ReactNode }) {
       moodTag?: string;
       tracks: VipPlaylistTrack[];
     }): Promise<VipPlaylistDoc | null> => {
+      if (isApkMode) {
+        const created: VipPlaylistDoc = {
+          id: `apk-pl-${Date.now()}`,
+          ownerId: 'apk-device',
+          name: input.name.trim().slice(0, 80) || 'VIP Playlist',
+          description: (input.description || '').slice(0, 240),
+          isPrivate: Boolean(input.isPrivate),
+          isAiGenerated: Boolean(input.isAiGenerated),
+          moodTag: (input.moodTag || 'VIP').slice(0, 40),
+          tracks: input.tracks.slice(0, 100),
+        };
+        const nextPls = [created, ...vipPlaylists];
+        setVipPlaylists(nextPls);
+        if (entitlement) {
+          writeApkStore({
+            entitlement,
+            payments,
+            vipPlaylists: nextPls,
+            supportTickets,
+            profile: profile || {},
+          });
+        }
+        return created;
+      }
       if (!user) {
         setError('Sign in with Google to save cloud playlists.');
         return null;
@@ -530,11 +739,25 @@ export function VipProvider({ children }: { children: ReactNode }) {
         return null;
       }
     },
-    [user],
+    [isApkMode, user, vipPlaylists, entitlement, payments, supportTickets, profile],
   );
 
   const deleteVipPlaylist = useCallback(
     async (playlistId: string) => {
+      if (isApkMode) {
+        const nextPls = vipPlaylists.filter((p) => p.id !== playlistId);
+        setVipPlaylists(nextPls);
+        if (entitlement) {
+          writeApkStore({
+            entitlement,
+            payments,
+            vipPlaylists: nextPls,
+            supportTickets,
+            profile: profile || {},
+          });
+        }
+        return;
+      }
       if (!user) return;
       try {
         await deleteDoc(doc(db, 'users', user.uid, 'playlists', playlistId));
@@ -543,11 +766,108 @@ export function VipProvider({ children }: { children: ReactNode }) {
         setError(err instanceof Error ? err.message : 'Could not delete playlist.');
       }
     },
-    [user],
+    [isApkMode, user, vipPlaylists, entitlement, payments, supportTickets, profile],
+  );
+
+  const addTrackToVipPlaylist = useCallback(
+    async (playlistId: string, track: VipPlaylistTrack): Promise<boolean> => {
+      const target = vipPlaylists.find((p) => p.id === playlistId);
+      if (!target) return false;
+      if (target.tracks.some((t) => t.id === track.id)) return true;
+      const nextTracks = [...target.tracks, track].slice(0, 100);
+      const nextPls = vipPlaylists.map((p) =>
+        p.id === playlistId ? { ...p, tracks: nextTracks } : p,
+      );
+      if (isApkMode) {
+        setVipPlaylists(nextPls);
+        if (entitlement) {
+          writeApkStore({
+            entitlement,
+            payments,
+            vipPlaylists: nextPls,
+            supportTickets,
+            profile: profile || {},
+          });
+        }
+        return true;
+      }
+      if (!user) return false;
+      try {
+        await updateDoc(doc(db, 'users', user.uid, 'playlists', playlistId), {
+          tracks: nextTracks,
+          updatedAt: serverTimestamp(),
+        });
+        setVipPlaylists(nextPls);
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not update playlist.');
+        return false;
+      }
+    },
+    [isApkMode, user, vipPlaylists, entitlement, payments, supportTickets, profile],
+  );
+
+  const removeTrackFromVipPlaylist = useCallback(
+    async (playlistId: string, trackId: string): Promise<boolean> => {
+      const target = vipPlaylists.find((p) => p.id === playlistId);
+      if (!target) return false;
+      const nextTracks = target.tracks.filter((t) => t.id !== trackId);
+      const nextPls = vipPlaylists.map((p) =>
+        p.id === playlistId ? { ...p, tracks: nextTracks } : p,
+      );
+      if (isApkMode) {
+        setVipPlaylists(nextPls);
+        if (entitlement) {
+          writeApkStore({
+            entitlement,
+            payments,
+            vipPlaylists: nextPls,
+            supportTickets,
+            profile: profile || {},
+          });
+        }
+        return true;
+      }
+      if (!user) return false;
+      try {
+        await updateDoc(doc(db, 'users', user.uid, 'playlists', playlistId), {
+          tracks: nextTracks,
+          updatedAt: serverTimestamp(),
+        });
+        setVipPlaylists(nextPls);
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not update playlist.');
+        return false;
+      }
+    },
+    [isApkMode, user, vipPlaylists, entitlement, payments, supportTickets, profile],
   );
 
   const submitSupportTicket = useCallback(
     async (subject: string, message: string): Promise<boolean> => {
+      if (isApkMode) {
+        const localTicket: SupportTicketDoc = {
+          id: `apk-tk-${Date.now()}`,
+          ownerId: 'apk-device',
+          subject: subject.trim().slice(0, 120),
+          message: message.trim().slice(0, 1200),
+          tier: verifiedTier,
+          status: verifiedTier === 'gold' || verifiedTier === 'diamond' ? 'priority' : 'open',
+        };
+        const nextTickets = [localTicket, ...supportTickets];
+        setSupportTickets(nextTickets);
+        if (entitlement) {
+          writeApkStore({
+            entitlement,
+            payments,
+            vipPlaylists,
+            supportTickets: nextTickets,
+            profile: profile || {},
+          });
+        }
+        return true;
+      }
       if (!user) {
         setError('Sign in with Google to submit a VIP support ticket.');
         return false;
@@ -581,11 +901,16 @@ export function VipProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [user, verifiedTier],
+    [isApkMode, user, verifiedTier, supportTickets, entitlement, payments, vipPlaylists, profile],
   );
 
   const callAiApi = useCallback(
     async <T,>(endpoint: string, body: Record<string, unknown>): Promise<T> => {
+      if (isApkMode) {
+        throw new Error(
+          'AI Studio (Gemini server) APK ke andar offline available nahi hai. AI features use karne ke liye web app link (ais-pre...) browser me kholein.',
+        );
+      }
       if (!user) throw new Error('Please sign in with Google to use AI Studio.');
       const idToken = await getFreshIdToken();
       if (!idToken) throw new Error('Session expired. Please sign in again.');
@@ -600,13 +925,13 @@ export function VipProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ ...body, vipToken: signedToken }),
       });
 
-      const data = (await res.json()) as { error?: string } & T;
-      if (!res.ok) {
-        throw new Error(data.error || `Request failed (${res.status})`);
+      const data = await safeReadJson<{ error?: string } & T>(res);
+      if (!res.ok || !data) {
+        throw new Error(data?.error || `AI request failed (${res.status}).`);
       }
       return data;
     },
-    [user, signedToken],
+    [isApkMode, user, signedToken],
   );
 
   const incrementCloudStats = useCallback(
@@ -639,6 +964,7 @@ export function VipProvider({ children }: { children: ReactNode }) {
     supportTickets,
     error,
     clearError,
+    isApkMode,
     hasTier,
     loginWithGoogle,
     logout,
@@ -648,6 +974,8 @@ export function VipProvider({ children }: { children: ReactNode }) {
     savePreferences,
     createVipPlaylist,
     deleteVipPlaylist,
+    addTrackToVipPlaylist,
+    removeTrackFromVipPlaylist,
     submitSupportTicket,
     callAiApi,
     refreshUserData,
