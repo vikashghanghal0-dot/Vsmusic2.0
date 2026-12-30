@@ -72,6 +72,10 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Verify config & build web app
+        env:
+          VITE_ADMOB_BANNER_ID: ${{ secrets.VITE_ADMOB_BANNER_ID }}
+          VITE_ADMOB_REWARDED_ID: ${{ secrets.VITE_ADMOB_REWARDED_ID }}
+          VITE_ADMOB_INTERSTITIAL_ID: ${{ secrets.VITE_ADMOB_INTERSTITIAL_ID }}
         run: |
           if [ ! -f "firebase-applet-config.json" ]; then
             echo "::error::firebase-applet-config.json is missing from the repository root! Make sure it is pushed to GitHub."
@@ -99,6 +103,8 @@ jobs:
           fi
 
       - name: Apply custom Vs Music icon, notification permissions & MediaSession support
+        env:
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
           ICON_SRC="public/pwa-512x512.png"
@@ -126,6 +132,8 @@ jobs:
             # Enforce HTTPS-only network traffic for Google Play Store security compliance
             sed -i 's/ android:usesCleartextTraffic="true"//g' "$MANIFEST"
             for PERM in \
+              "android.permission.INTERNET" \
+              "com.google.android.gms.permission.AD_ID" \
               "android.permission.WAKE_LOCK" \
               "android.permission.FOREGROUND_SERVICE" \
               "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" \
@@ -138,6 +146,26 @@ jobs:
             done
             if ! grep -q "android.hardware.microphone" "$MANIFEST"; then
               sed -i 's|</manifest>|    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n</manifest>|' "$MANIFEST"
+            fi
+            # Configure Google AdMob App ID (uses GitHub Secret ADMOB_APP_ID, or Google's official test App ID fallback)
+            ADMOB_ID="${ADMOB_APP_ID:-ca-app-pub-3940256099942544~3347511713}"
+            STRINGS_XML="android/app/src/main/res/values/strings.xml"
+            if [ -f "$STRINGS_XML" ]; then
+              ADMOB_ID="$ADMOB_ID" node -e '
+                const fs = require("fs");
+                const p = "android/app/src/main/res/values/strings.xml";
+                const id = process.env.ADMOB_ID || "ca-app-pub-3940256099942544~3347511713";
+                let xml = fs.readFileSync(p, "utf8");
+                if (xml.includes("name=\"admob_app_id\"")) {
+                  xml = xml.replace(/<string name="admob_app_id">[^<]*<\/string>/, `<string name="admob_app_id">${id}</string>`);
+                } else {
+                  xml = xml.replace("</resources>", `    <string name="admob_app_id">${id}</string>\n</resources>`);
+                }
+                fs.writeFileSync(p, xml);
+              '
+            fi
+            if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
+              sed -i 's|</application>|        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="@string/admob_app_id" />\n    </application>|' "$MANIFEST"
             fi
           fi
 

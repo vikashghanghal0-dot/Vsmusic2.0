@@ -88,6 +88,14 @@ import {
   updateMediaPlaybackState,
   updateMediaPositionState,
 } from './services/nativeMediaSession';
+import {
+  hideBannerAd,
+  initAdMob,
+  isNativeAdMobAvailable,
+  maybeShowInterstitialOnSkip,
+  removeBannerAd,
+  showBannerAd,
+} from './services/admobService';
 import type {
   AmbientMode,
   ApiSource,
@@ -628,10 +636,23 @@ export default function App() {
       }
     }
     const target = queue[nextIdx];
+    const isManualSkip = Boolean(audioRef.current && !audioRef.current.ended);
     setCurrentIndex(nextIdx);
     const offlineMatch = offlineRecords.find((r) => r.id === target.id && r.blob);
     playTrackNow(target, offlineMatch?.blob);
-  }, [currentIndex, offlineRecords, playTrackNow, queue, repeat, shuffle]);
+    if (isManualSkip && verifiedTier === 'free' && isNativeAdMobAvailable()) {
+      void maybeShowInterstitialOnSkip({
+        onBeforeShow: () => {
+          desiredPlayingRef.current = false;
+          audioRef.current?.pause();
+        },
+        onAfterDismiss: () => {
+          desiredPlayingRef.current = true;
+          audioRef.current?.play().catch(() => {});
+        },
+      });
+    }
+  }, [currentIndex, offlineRecords, playTrackNow, queue, repeat, shuffle, verifiedTier]);
 
   const handlePrev = useCallback(() => {
     const audio = audioRef.current;
@@ -671,6 +692,47 @@ export default function App() {
     fullPlayerOpenRef.current = fullPlayerOpen;
     rightPanelOpenRef.current = rightPanelOpen;
   }, [fullPlayerOpen, rightPanelOpen]);
+
+  // Native Android AdMob initialization & VIP-aware Banner visibility
+  useEffect(() => {
+    if (!isNativeAdMobAvailable()) return;
+    void initAdMob();
+  }, []);
+
+  useEffect(() => {
+    if (!isNativeAdMobAvailable()) return;
+    if (verifiedTier !== 'free') {
+      void removeBannerAd();
+      return;
+    }
+    const overlayOpen =
+      fullPlayerOpen ||
+      vipOpen ||
+      carModeOpen ||
+      themeModalOpen ||
+      apiModalOpen ||
+      creatorModalOpen ||
+      statsModalOpen ||
+      posterModalOpen ||
+      Boolean(playlistTarget);
+    if (overlayOpen) {
+      void hideBannerAd();
+      return;
+    }
+    void showBannerAd(currentTrack ? 128 : 66);
+  }, [
+    verifiedTier,
+    currentTrack,
+    fullPlayerOpen,
+    vipOpen,
+    carModeOpen,
+    themeModalOpen,
+    apiModalOpen,
+    creatorModalOpen,
+    statsModalOpen,
+    posterModalOpen,
+    playlistTarget,
+  ]);
 
   const clearSeekTimers = useCallback(() => {
     seekWatchdogTimersRef.current.forEach((id) => window.clearTimeout(id));

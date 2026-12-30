@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor-community/admob": "7",
     "@capacitor/core": "7",
     "@capgo/capacitor-media-session": "7",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

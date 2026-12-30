@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CREATOR_INFO } from '../../constants';
 import { useVip } from '../../context/VipContext';
+import { getAdMobConfigStatus, showRewardedVideoAd } from '../../services/admobService';
 
 export interface FeaturedArtistPromo {
   id: string;
@@ -97,14 +98,17 @@ export function VipEarnHubTab({ onPlayQuery }: VipEarnHubTabProps) {
     isApkMode ||
     (Boolean(user?.emailVerified) && user?.email?.toLowerCase() === 'vikashghanghal0@gmail.com');
 
-  // Rewarded ad countdown state
+  // Rewarded ad state
   const [adActive, setAdActive] = useState(false);
   const [adSecondsLeft, setAdSecondsLeft] = useState(5);
+  const [adLoadingNative, setAdLoadingNative] = useState(false);
   const [passNotice, setPassNotice] = useState('');
+  const [passErr, setPassErr] = useState('');
 
-  // Server readiness check
+  // Server & AdMob readiness check
   const [razorpayLive, setRazorpayLive] = useState(false);
-  const admobConfigured = Boolean(import.meta.env.VITE_ADMOB_REWARDED_ID);
+  const adMobStatus = getAdMobConfigStatus();
+  const admobConfigured = adMobStatus.rewardedLive;
 
   useEffect(() => {
     fetch('/api/health')
@@ -146,8 +150,23 @@ export function VipEarnHubTab({ onPlayQuery }: VipEarnHubTabProps) {
     return () => window.clearTimeout(id);
   }, [adActive, adSecondsLeft, grantRewardPass24h]);
 
-  const startRewardedPass = () => {
+  const startRewardedPass = async () => {
     setPassNotice('');
+    setPassErr('');
+    if (adMobStatus.nativeAvailable) {
+      setAdLoadingNative(true);
+      const res = await showRewardedVideoAd();
+      setAdLoadingNative(false);
+      if (res.ok && res.rewarded) {
+        grantRewardPass24h();
+        setPassNotice('Ad complete! 24-hour Silver VIP Audio Pass unlocked (ad-free).');
+      } else if (res.ok && !res.rewarded) {
+        setPassErr('Ad poora dekhe bina 24h VIP unlock nahi hoga. Dobara try karein.');
+      } else {
+        setPassErr(res.error || 'Ad abhi load nahi hua. Thodi der baad try karein.');
+      }
+      return;
+    }
     setAdSecondsLeft(5);
     setAdActive(true);
   };
@@ -216,11 +235,18 @@ export function VipEarnHubTab({ onPlayQuery }: VipEarnHubTabProps) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5 max-w-xl">
             <p className="text-xs font-medium text-[#e5c158]">
-              Rewarded Ad Slot · {admobConfigured ? 'AdMob Connected' : 'Sponsor Preview Mode'}
+              Rewarded Ad Slot ·{' '}
+              {adMobStatus.nativeAvailable
+                ? adMobStatus.rewardedLive
+                  ? 'Live Google AdMob Active'
+                  : 'Google AdMob Test Mode (APK)'
+                : admobConfigured
+                  ? 'AdMob ID Saved (Plays in APK)'
+                  : 'Sponsor Preview Mode (Web)'}
             </p>
             <h2 className="text-xl font-bold text-[#f5f3ee]">24-Hour Free Silver VIP Pass</h2>
             <p className="text-xs text-[#a09a90] leading-relaxed">
-              Free listeners can watch a short sponsor spot to unlock 10-Band EQ, Karaoke Spotlight, and Smart Mood AI for 24 hours.
+              Free listeners can watch a short sponsor video to unlock 10-Band EQ, Karaoke Spotlight, Smart Mood AI, and ad-free listening for 24 hours.
             </p>
           </div>
           {passActive ? (
@@ -231,19 +257,23 @@ export function VipEarnHubTab({ onPlayQuery }: VipEarnHubTabProps) {
           ) : (
             <button
               type="button"
-              disabled={adActive}
+              disabled={adActive || adLoadingNative}
               onClick={startRewardedPass}
               className="min-h-[46px] inline-flex items-center gap-2 rounded-xl bg-[#e5c158] px-5 text-sm font-semibold text-[#0b0a09] hover:bg-[#f0d06e] cursor-pointer disabled:opacity-70 whitespace-nowrap"
             >
               <Gift className="h-4 w-4" />
-              {adActive ? `Unlocking in ${adSecondsLeft}s…` : 'Watch & Unlock 24h'}
+              {adLoadingNative
+                ? 'Loading Video Ad…'
+                : adActive
+                  ? `Unlocking in ${adSecondsLeft}s…`
+                  : 'Watch & Unlock 24h'}
             </button>
           )}
         </div>
 
         {adActive && (
           <div className="rounded-2xl border border-white/[0.1] bg-black/45 p-5 text-center space-y-2">
-            <p className="text-xs text-[#e5c158] font-medium">Sponsor preview (ready for Google AdMob Rewarded Ad)</p>
+            <p className="text-xs text-[#e5c158] font-medium">Sponsor preview (real video ads play automatically in Android APK)</p>
             <p className="text-3xl font-bold text-[#f5f3ee] tabular-nums">{adSecondsLeft}</p>
             <p className="text-xs text-[#9b968e]">Keep this window open to claim your 24-hour VIP Audio Pass.</p>
           </div>
@@ -254,6 +284,9 @@ export function VipEarnHubTab({ onPlayQuery }: VipEarnHubTabProps) {
             <CheckCircle2 className="h-4 w-4" />
             {passNotice}
           </p>
+        )}
+        {passErr && (
+          <p className="text-xs text-rose-300">{passErr}</p>
         )}
       </section>
 
@@ -462,9 +495,21 @@ export function VipEarnHubTab({ onPlayQuery }: VipEarnHubTabProps) {
             </span>
           </div>
           <div className="py-2.5 flex justify-between gap-2">
-            <span className="text-[#a09a90]">Google AdMob Rewarded Ads</span>
-            <span className={admobConfigured ? 'text-emerald-300 font-medium' : 'text-[#e5c158]'}>
-              {admobConfigured ? 'AdMob ID Configured' : 'Sponsor Preview Active (Add VITE_ADMOB_REWARDED_ID)'}
+            <span className="text-[#a09a90]">Google AdMob Banner Ad</span>
+            <span className={adMobStatus.bannerLive ? 'text-emerald-300 font-medium' : 'text-[#e5c158]'}>
+              {adMobStatus.bannerLive ? 'Live ID Active' : 'Test ID Active (Add VITE_ADMOB_BANNER_ID)'}
+            </span>
+          </div>
+          <div className="py-2.5 flex justify-between gap-2">
+            <span className="text-[#a09a90]">Google AdMob Rewarded Video</span>
+            <span className={adMobStatus.rewardedLive ? 'text-emerald-300 font-medium' : 'text-[#e5c158]'}>
+              {adMobStatus.rewardedLive ? 'Live ID Active' : 'Test ID Active (Add VITE_ADMOB_REWARDED_ID)'}
+            </span>
+          </div>
+          <div className="py-2.5 flex justify-between gap-2">
+            <span className="text-[#a09a90]">Google AdMob Interstitial (Every 6 Skips)</span>
+            <span className={adMobStatus.interstitialLive ? 'text-emerald-300 font-medium' : 'text-[#e5c158]'}>
+              {adMobStatus.interstitialLive ? 'Live ID Active' : 'Test ID Active (Add VITE_ADMOB_INTERSTITIAL_ID)'}
             </span>
           </div>
           <div className="py-2.5 flex justify-between gap-2">
